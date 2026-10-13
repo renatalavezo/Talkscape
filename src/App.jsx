@@ -36,13 +36,21 @@ export default function App() {
   const saveTimer    = useRef(null)
   const isRemote     = useRef(false)
   const initialized  = useRef(false)
+  // Local edits not yet written to Firebase. A snapshot that arrives before the
+  // debounced save (e.g. the echo of a previous save) must not wipe them out.
+  const pending      = useRef({})
   const t = TR[lang]
 
   useEffect(() => {
     const unsub = onValue(rtdb, snap => {
       const fresh = snap.exists() ? snap.val() : {}
-      isRemote.current = true
-      setDb(fresh)
+      if (Object.keys(pending.current).length) {
+        // keep unsaved local edits on top; the save effect then runs as usual
+        setDb({ ...fresh, ...pending.current })
+      } else {
+        isRemote.current = true
+        setDb(fresh)
+      }
       setConnErr(false)
       if (!initialized.current) {
         initialized.current = true
@@ -63,13 +71,18 @@ export default function App() {
     if (isRemote.current) { isRemote.current = false; return }
     clearTimeout(saveTimer.current)
     saveTimer.current = setTimeout(async () => {
+      const sent = pending.current
       const fresh = await dbLoad()
+      // edits made after this save started stay pending for the next one
+      const left = { ...pending.current }
+      for (const k of Object.keys(sent)) if (left[k] === sent[k]) delete left[k]
+      pending.current = left
       await dbSave({ ...fresh, ...db, lang })
     }, 800)
     return () => clearTimeout(saveTimer.current)
   }, [db, lang, ready])
 
-  const upDb     = patch => setDb(p => ({ ...p, ...patch }))
+  const upDb     = patch => { pending.current = { ...pending.current, ...patch }; setDb(p => ({ ...p, ...patch })) }
   const students = Array.isArray(db.students) ? db.students : Object.values(db.students || {})
   const courseStudents = Array.isArray(db.courseStudents) ? db.courseStudents : Object.values(db.courseStudents || {})
   const cadastrosPendentes = Array.isArray(db.cadastros_pendentes) ? db.cadastros_pendentes : Object.values(db.cadastros_pendentes || {})
