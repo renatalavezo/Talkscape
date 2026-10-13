@@ -8,7 +8,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "check:journeys": "node scripts/check-journeys.mjs",
-    "e2e:journey": "node scripts/e2e-journey.mjs"
+    "e2e:journey": "node scripts/e2e-journey.mjs",
+    "e2e:site": "node scripts/e2e-site.mjs"
   },
   "dependencies": {
     "firebase": "^10.12.2",
