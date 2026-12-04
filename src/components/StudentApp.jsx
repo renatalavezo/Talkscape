@@ -4,7 +4,7 @@ import { D, serifD, sansD } from '../constants/dashColors'
 import { CEFR_META } from '../constants/cefr'
 import { PLAN } from '../constants/plan'
 import { STUDY_HABITS, HW_HABITS } from '../constants/habits'
-import { todayStr, weekDays, hashPassword } from '../utils'
+import { todayStr, weekDays } from '../utils'
 import { useIsMobile } from '../hooks/useIsMobile'
 import Logo from './Logo'
 import Avatar from './Avatar'
@@ -34,7 +34,7 @@ const CAT_COLOR = {
 }
 const STREAK_DOT = [D.honey, D.orange, D.terra, D.clay, D.moss, D.sage, D.sky]
 
-export default function StudentApp({ t, lang, setLang, sid, students, db, upDb, isPreview, onBack }) {
+export default function StudentApp({ t, lang, setLang, sid, students, db, upDb, isPreview, onBack, onChangePassword }) {
   const isMobile = useIsMobile()
   const [tab, setTab]           = useState('dashboard')
   const [jSelWeek, setJSelWeek] = useState(1)
@@ -758,8 +758,9 @@ export default function StudentApp({ t, lang, setLang, sid, students, db, upDb, 
                   </p>}
                   <button style={{ background: 'transparent', border: `1px solid ${D.line}`, color: D.ink, fontFamily: 'inherit', fontWeight: 600, fontSize: 14, padding: '11px 18px', borderRadius: 11, cursor: 'pointer' }} onClick={async () => {
                     if (newPwd.trim().length < 6) { setPwdMsg(pt ? 'Mínimo 6 caracteres.' : 'Minimum 6 characters.'); return }
-                    const hashed = await hashPassword(newPwd.trim())
-                    upDb({ [`pwd_${sid}`]: hashed })
+                    if (!onChangePassword) { setPwdMsg(pt ? 'Indisponível na pré-visualização.' : 'Not available in preview.'); return }
+                    const errMsg = await onChangePassword(newPwd.trim())
+                    if (errMsg) { setPwdMsg(errMsg); return }
                     setNewPwd(''); setPwdMsg('ok')
                   }}>{pt ? 'Atualizar senha' : 'Update password'}</button>
                 </div>

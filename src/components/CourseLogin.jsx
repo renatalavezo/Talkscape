@@ -3,7 +3,7 @@ import { ir, pp, S } from '../constants/styles'
 import Logo from './Logo'
 import Icon from './Icon'
 
-export default function CourseLogin({ lang, u, setU, p, setP, err, busy, onLogin, onBack }) {
+export default function CourseLogin({ lang, u, setU, p, setP, err, info, busy, onLogin, onForgot, onBack }) {
   return (
     <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', background: `linear-gradient(145deg,${B.marrom},${B.laranja} 55%,${B.rosa})`, padding: '32px 20px' }}>
       <div style={{ marginBottom: 24 }}>
@@ -22,6 +22,8 @@ export default function CourseLogin({ lang, u, setU, p, setP, err, busy, onLogin
         <input
           style={{ ...S.inp, marginBottom: 12 }}
           type="email"
+          autoComplete="username"
+          aria-label="Email"
           placeholder="seuemail@email.com"
           value={u}
           onChange={e => setU(e.target.value)}
@@ -34,11 +36,23 @@ export default function CourseLogin({ lang, u, setU, p, setP, err, busy, onLogin
         <input
           style={{ ...S.inp, marginBottom: 20 }}
           type="password"
+          autoComplete="current-password"
+          aria-label={lang === 'pt' ? 'Senha' : 'Password'}
           placeholder="••••••••"
           value={p}
           onChange={e => setP(e.target.value)}
           onKeyDown={e => e.key === 'Enter' && onLogin()}
         />
+        <div style={{ textAlign: 'right', marginTop: -12, marginBottom: 14 }}>
+          <button type="button" onClick={onForgot} style={{ background: 'none', border: 'none', color: B.marrom, fontSize: 12, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit', textDecoration: 'underline' }}>
+            {lang === 'pt' ? 'Esqueci minha senha' : 'Forgot my password'}
+          </button>
+        </div>
+        {info && (
+          <div role="status" style={{ background: '#EEF2EB', borderRadius: 10, padding: '10px 14px', marginBottom: 14 }}>
+            <p style={{ ...ir(600, 12), color: '#445438' }}>{info}</p>
+          </div>
+        )}
 
         {err && (
           <div style={{ background: '#FEE2E2', borderRadius: 10, padding: '10px 14px', marginBottom: 16, display: 'flex', alignItems: 'flex-start', gap: 8 }}>

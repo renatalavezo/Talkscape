@@ -11,7 +11,7 @@ import Icon from './Icon'
 import Logo from './Logo'
 import ActivityEditor from './ActivityEditor'
 import CalSection from './CalSection'
-import { hashPassword } from '../utils'
+import { usernameToEmail } from '../auth/accounts'
 import { useIsMobile } from '../hooks/useIsMobile'
 
 const SIMPLE_LEVEL = { A1:'beginner', A2:'beginner', B1:'intermediate', B2:'intermediate', C1:'advanced', C2:'advanced' }
@@ -57,7 +57,7 @@ const ST_META = {
   atrasado: { pt: 'Atrasado', en: 'Overdue', color: D.clay,     soft: D.claySoft },
 }
 
-export default function TeacherDash({ t, lang, setLang, students, courseStudents, cadastrosPendentes, db, upDb, onPreview, onPreviewCourse, onLogout }) {
+export default function TeacherDash({ t, lang, setLang, students, courseStudents, cadastrosPendentes, db, upDb, onPreview, onPreviewCourse, onLogout, onChangeOwnPassword, createAccount }) {
   const isMobile = useIsMobile()
   const [sel, setSel]               = useState(null)
   const [dtab, setDtab]             = useState('level')
@@ -91,6 +91,8 @@ export default function TeacherDash({ t, lang, setLang, students, courseStudents
   const [showSettings, setShowSettings] = useState(false)
   const [newPassVal, setNewPassVal] = useState('')
   const [passChanged, setPassChanged] = useState(false)
+  const [passErr, setPassErr]       = useState('')
+  const [creating, setCreating]     = useState(false)
   const [diaryDate, setDiaryDate]   = useState(new Date().toISOString().slice(0,10))
   const [diaryGood, setDiaryGood]   = useState('')
   const [diaryImprove, setDiaryImprove] = useState('')
@@ -216,9 +218,17 @@ export default function TeacherDash({ t, lang, setLang, students, courseStudents
   const addStudent = async () => {
     if (!newName.trim() || !newUser.trim() || !newPass.trim()) { setAddErr(t.fillAll); return }
     if (students.find(s => (s.username || '').toLowerCase() === newUser.trim().toLowerCase())) { setAddErr(t.usernameExists); return }
-    const id = Date.now().toString(), av = AVATARS[students.length % AVATARS.length]
-    const hashed = await hashPassword(newPass.trim())
-    upDb({ students: [...students, { id, name: newName.trim(), avatar: av, username: newUser.trim(), email: newEmail.trim().toLowerCase() || null, password: hashed }] })
+    if (newPass.trim().length < 6) { setAddErr(lang === 'pt' ? 'A senha precisa ter pelo menos 6 caracteres.' : 'The password needs at least 6 characters.'); return }
+    if (creating) return
+    // A Firebase Auth account is created for the learner; her profile id is the
+    // account's uid. Without an email she signs in with the username.
+    const email = newEmail.trim().toLowerCase()
+    setCreating(true)
+    const res = await createAccount({ email: email || usernameToEmail(newUser), password: newPass })
+    setCreating(false)
+    if (res.error) { setAddErr(res.error); return }
+    const id = res.uid, av = AVATARS[students.length % AVATARS.length]
+    upDb({ students: [...students, { id, name: newName.trim(), avatar: av, username: newUser.trim(), email: email || null }] })
     if (fromCadastroId) {
       upDb({ cadastros_pendentes: (cadastrosPendentes || []).filter(c => c.id !== fromCadastroId) })
       setFromCadastroId(null)
@@ -327,10 +337,16 @@ export default function TeacherDash({ t, lang, setLang, students, courseStudents
                 <Icon name="close" size={20} color={D.muted} />
               </button>
             </div>
-            <p style={{ ...sansD(600, 12), color: D.muted, marginBottom: 8 }}>{lang === 'pt' ? 'Nova senha de acesso' : 'New access password'}</p>
-            <input style={{ ...SD.inp, marginBottom: 12 }} type="password" placeholder={lang === 'pt' ? 'Digite a nova senha...' : 'Enter new password...'} value={newPassVal} onChange={e => { setNewPassVal(e.target.value); setPassChanged(false) }} />
+            <p style={{ ...sansD(600, 12), color: D.muted, marginBottom: 8 }}>{lang === 'pt' ? 'Nova senha da sua conta' : 'New password for your account'}</p>
+            <input style={{ ...SD.inp, marginBottom: 12 }} type="password" autoComplete="new-password" placeholder={lang === 'pt' ? 'Mínimo 6 caracteres' : 'At least 6 characters'} value={newPassVal} onChange={e => { setNewPassVal(e.target.value); setPassChanged(false); setPassErr('') }} />
             {passChanged && <p style={{ ...sansD(600, 12), color: D.moss, marginBottom: 8, display: 'flex', alignItems: 'center', gap: 6 }}><Icon name="check" size={14} color={D.moss} />{lang === 'pt' ? 'Senha alterada!' : 'Password changed!'}</p>}
-            <button style={{ ...SD.btn(D.moss), width: '100%' }} onClick={() => { if (!newPassVal.trim()) return; upDb({ teacherPass: newPassVal.trim() }); setPassChanged(true); setNewPassVal('') }}>
+            {passErr && <p role="alert" style={{ ...sansD(600, 12), color: D.clay, marginBottom: 8 }}>{passErr}</p>}
+            <button style={{ ...SD.btn(D.moss), width: '100%' }} onClick={async () => {
+              if (newPassVal.trim().length < 6) { setPassErr(lang === 'pt' ? 'Mínimo 6 caracteres.' : 'At least 6 characters.'); return }
+              const errMsg = await onChangeOwnPassword(newPassVal.trim())
+              if (errMsg) { setPassErr(errMsg); return }
+              setPassChanged(true); setNewPassVal('')
+            }}>
               <Icon name="save" size={15} color="#fff" />{lang === 'pt' ? 'Salvar nova senha' : 'Save new password'}
             </button>
           </div>
@@ -347,13 +363,14 @@ export default function TeacherDash({ t, lang, setLang, students, courseStudents
             </div>
             <input style={{ ...SD.inp, marginBottom: 10 }} placeholder={t.stPh} value={newName} onChange={e => setNewName(e.target.value)} />
             <input style={{ ...SD.inp, marginBottom: 10 }} type="email" placeholder="Email (para login)" value={newEmail} onChange={e => setNewEmail(e.target.value)} />
-            <input style={{ ...SD.inp, marginBottom: 10 }} placeholder={t.userPh} value={newUser} onChange={e => setNewUser(e.target.value)} />
+            <input style={{ ...SD.inp, marginBottom: 6 }} placeholder={t.userPh} value={newUser} onChange={e => setNewUser(e.target.value)} />
+            <p style={{ ...sansD(500, 11.5), color: D.muted, marginBottom: 10, lineHeight: 1.45 }}>{lang === 'pt' ? 'A aluna entra com o email; sem email, entra com o usuário. Senha: mínimo 6 caracteres.' : 'She signs in with the email; without one, with the username. Password: 6+ characters.'}</p>
             <div style={{ display: 'flex', gap: 8, marginBottom: 16 }}>
               <input style={{ ...SD.inp, flex: 1 }} placeholder={t.passSt} value={newPass} onChange={e => setNewPass(e.target.value)} onKeyDown={e => e.key === 'Enter' && addStudent()} />
               <button style={{ ...SD.soft(D.ink, D.cream), flexShrink: 0, fontSize: 12 }} onClick={() => { if (newPass) { navigator.clipboard.writeText(newPass); setCopiedId('new') } }}>{copiedId === 'new' ? '✓' : lang === 'pt' ? 'Copiar' : 'Copy'}</button>
             </div>
             <div style={{ display: 'flex', gap: 8 }}>
-              <button style={{ ...SD.btn(D.moss), flex: 1, fontSize: 14 }} onClick={addStudent}><Icon name="add" size={15} color="#fff" />{t.add}</button>
+              <button disabled={creating} style={{ ...SD.btn(D.moss), flex: 1, fontSize: 14, opacity: creating ? 0.7 : 1 }} onClick={addStudent}><Icon name="add" size={15} color="#fff" />{t.add}</button>
               <button style={{ ...SD.soft(D.muted, D.surfaceWarm), border: `1px solid ${D.line}`, padding: '11px 14px' }} onClick={() => { setShowAdd(false); setAddErr('') }}><Icon name="close" size={15} color={D.muted} /></button>
             </div>
             {addErr && <p style={{ ...sansD(600, 12), color: D.clay, marginTop: 10, textAlign: 'center', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 5 }}><Icon name="alert" size={13} color={D.clay} />{addErr}</p>}
@@ -410,9 +427,14 @@ export default function TeacherDash({ t, lang, setLang, students, courseStudents
             <button style={{ ...SD.btn(D.orange), width: '100%' }} onClick={async () => {
               if (!courseNewName.trim() || !courseNewEmail.trim() || !courseNewPass.trim()) { setCourseAddErr('Preencha todos os campos.'); return }
               if ((courseStudents || []).find(s => s.email.toLowerCase() === courseNewEmail.trim().toLowerCase())) { setCourseAddErr('Email já cadastrado.'); return }
-              const id = `cs_${Date.now()}`
-              const hashed = await hashPassword(courseNewPass.trim())
-              upDb({ courseStudents: [...(courseStudents || []), { id, name: courseNewName.trim(), email: courseNewEmail.trim().toLowerCase(), password: hashed, active: false, avatar: 'Lily', jid: courseNewJid || null, createdAt: new Date().toISOString().slice(0,10) }] })
+              if (courseNewPass.trim().length < 6) { setCourseAddErr('A senha precisa ter pelo menos 6 caracteres.'); return }
+              if (creating) return
+              setCreating(true)
+              const res = await createAccount({ email: courseNewEmail, password: courseNewPass })
+              setCreating(false)
+              if (res.error) { setCourseAddErr(res.error); return }
+              const id = res.uid
+              upDb({ courseStudents: [...(courseStudents || []), { id, name: courseNewName.trim(), email: courseNewEmail.trim().toLowerCase(), active: false, avatar: 'Lily', jid: courseNewJid || null, createdAt: new Date().toISOString().slice(0,10) }] })
               if (courseNewJid) upDb({ [`cjrn_${id}`]: courseNewJid })
               setCourseNewName(''); setCourseNewEmail(''); setCourseNewPass(''); setCourseNewJid(''); setCourseAddErr(''); setShowAddCourse(false)
             }}>

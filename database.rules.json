@@ -1,7 +1,71 @@
 {
-  "_comment": "O app usa autenticacao propria (no codigo), nao Firebase Auth. Por isso as regras do servidor ficam liberadas. A protecao de dados acontece no cliente: senhas viram hash SHA-256, cada aluna recebe apenas a fatia do banco com os dados dela (studentDbSlice), e a lista de alunas e passada sem o campo password (safeStudents). Para travar tudo no servidor seria preciso migrar para Firebase Authentication.",
+  // TalkScape — Realtime Database Security Rules.
+  // Enforced by Firebase's servers: the browser cannot bypass them.
+  //
+  // Roles: a teacher/admin is a Firebase Auth user whose uid has
+  //   /roles/{uid} = "teacher" | "admin"   (set only in the Firebase Console).
+  // Learners are Firebase Auth users whose uid is their profile id under
+  //   talkscape_v1/students/{uid} or talkscape_v1/courseStudents/{uid}.
+  // Registration creates an INACTIVE profile; only the teacher can activate it.
+  // Keep the key lists in sync with src/data/paths.js.
   "rules": {
-    ".read": true,
-    ".write": true
+    ".read": false,
+    ".write": false,
+
+    "roles": {
+      "$uid": {
+        // A signed-in user may read their own role. Nobody may write roles from a client.
+        ".read": "auth != null && auth.uid === $uid",
+        ".write": false
+      }
+    },
+
+    "talkscape_v1": {
+      // Teacher/admin: full access to the platform data.
+      ".read": "auth != null && (root.child('roles/' + auth.uid).val() === 'teacher' || root.child('roles/' + auth.uid).val() === 'admin')",
+      ".write": "auth != null && (root.child('roles/' + auth.uid).val() === 'teacher' || root.child('roles/' + auth.uid).val() === 'admin')",
+
+      "students": {
+        "$id": {
+          // A learner reads only their own profile.
+          ".read": "auth != null && auth.uid === $id",
+          // Self-registration: create your own profile once, inactive, with your own email.
+          ".write": "auth != null && auth.uid === $id && !data.exists() && newData.child('id').val() === $id && newData.child('active').val() === false && newData.child('email').val() === auth.token.email",
+          "$field": {
+            // Learners may only set basic fields; never journeys, levels or access.
+            ".validate": "(root.child('roles/' + auth.uid).val() === 'teacher' || root.child('roles/' + auth.uid).val() === 'admin') || $field.matches(/^(id|name|email|phone|username|avatar|active|createdAt)$/)"
+          }
+        }
+      },
+
+      "courseStudents": {
+        "$id": {
+          ".read": "auth != null && auth.uid === $id",
+          ".write": "auth != null && auth.uid === $id && !data.exists() && newData.child('id').val() === $id && newData.child('active').val() === false && newData.child('email').val() === auth.token.email",
+          "$field": {
+            ".validate": "(root.child('roles/' + auth.uid).val() === 'teacher' || root.child('roles/' + auth.uid).val() === 'admin') || $field.matches(/^(id|name|email|avatar|active|createdAt)$/)"
+          }
+        }
+      },
+
+      "users": {
+        "$id": {
+          // Learners read all of their own learning data.
+          ".read": "auth != null && auth.uid === $id",
+          "$key": {
+            // ...and write only their own progress/choices, and only while their access is active.
+            ".write": "auth != null && auth.uid === $id && $key.matches(/^(jsd|cjsd|hab|chab|resv|actScore|avatar|seenTour|seenWelcome|cq|hw|sd)_/) && ((root.child('talkscape_v1/students/' + $id).exists() && root.child('talkscape_v1/students/' + $id + '/active').val() !== false) || root.child('talkscape_v1/courseStudents/' + $id + '/active').val() === true)"
+          }
+        }
+      },
+
+      "content": {
+        // Teacher-edited activities and journey weeks: readable by active learners only.
+        ".read": "auth != null && ((root.child('talkscape_v1/students/' + auth.uid).exists() && root.child('talkscape_v1/students/' + auth.uid + '/active').val() !== false) || root.child('talkscape_v1/courseStudents/' + auth.uid + '/active').val() === true)"
+      }
+
+      // private/, payments, cadastros_pendentes, cal_global and anything else:
+      // no rule here, so only the teacher/admin grant above applies.
+    }
   }
 }

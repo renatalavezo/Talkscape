@@ -7,7 +7,11 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "icons": "node scripts/generate-icons.mjs"
+    "icons": "node scripts/generate-icons.mjs",
+    "test:rules": "firebase emulators:exec --only auth,database --project talkscape-by-renata \"node --test tests/emulator/rules.test.mjs\"",
+    "emulators": "firebase emulators:start --only auth,database --project talkscape-by-renata",
+    "migrate:prepare": "node scripts/migration/prepare.mjs",
+    "migrate:verify-login": "node scripts/migration/verify-login.mjs"
   },
   "dependencies": {
     "firebase": "^10.12.2",

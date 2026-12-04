@@ -1,0 +1,146 @@
+{
+  "talkscape_v1": {
+    "lang": "pt",
+    "teacherPass": "old-shared-teacher-password",
+    "students": [
+      {
+        "id": "st_1700000000000_ab12",
+        "name": "Ana Teste",
+        "email": "ana@example.com",
+        "username": "ana.teste_ab12",
+        "phone": "11 90000-0001",
+        "password": "41cda16598c118cf27a9cf10847e7e35be52fd9483f4c70d5ba0c10f0adf921d",
+        "avatar": "Lily",
+        "active": true,
+        "createdAt": "2026-01-10"
+      },
+      {
+        "id": "1700000000001",
+        "name": "Bia Usuario",
+        "username": "bia",
+        "email": null,
+        "password": "legacyBia",
+        "avatar": "Lily"
+      },
+      {
+        "id": "st_1700000000002_cd34",
+        "name": "Caio Pendente",
+        "email": "caio@example.com",
+        "username": "caio_cd34",
+        "password": "78f2940e50d3f923d40a5c4ba635356570862b73883f57189961fffac68287af",
+        "active": false,
+        "createdAt": "2026-02-01"
+      }
+    ],
+    "courseStudents": [
+      {
+        "id": "cs_1700000000003",
+        "name": "Dora Curso",
+        "email": "dora@example.com",
+        "password": "810c860b285fa47d9d86b5d50c8798beda72ed2f03f19fe4061a389917dd0b54",
+        "active": true,
+        "jid": "core",
+        "jids": [
+          "core"
+        ],
+        "level": "beginner"
+      }
+    ],
+    "pwd_cs_1700000000003": "8037474d4dac26472f408d8298458c992f367c4791a085463d016573b243c3c7",
+    "lv_st_1700000000000_ab12": "B1",
+    "jrn_st_1700000000000_ab12": "core",
+    "jsd_st_1700000000000_ab12": {
+      "ge1": true
+    },
+    "hw_st_1700000000000_ab12": [
+      {
+        "id": "h1",
+        "en": "Write a postcard",
+        "pt": "Escreva um cart\u00e3o",
+        "cat": "writing",
+        "done": false
+      }
+    ],
+    "fb_st_1700000000000_ab12": "Great progress!",
+    "diary_st_1700000000000_ab12": {
+      "2026-03-01": {
+        "good": "private teacher note"
+      }
+    },
+    "welcome_st_1700000000000_ab12": "draft",
+    "jt_st_1700000000000_ab12_core_w2": [
+      {
+        "id": "x1",
+        "en": "Custom task",
+        "pt": "Tarefa",
+        "cat": "speaking"
+      }
+    ],
+    "actScore_st_1700000000000_ab12_ge1": 80,
+    "lv_1700000000001": "A1",
+    "jrn_1700000000001": "travel",
+    "cjsd_cs_1700000000003": {
+      "ge1": true
+    },
+    "cq_cs_1700000000003": [
+      {
+        "id": "q1",
+        "text": "How do I say saudade?",
+        "date": "2026-03-02",
+        "answer": null
+      }
+    ],
+    "cjrn_cs_1700000000003": "core",
+    "jBase_core_w1": [
+      {
+        "id": "jb_1",
+        "en": "Edited base task",
+        "pt": "Tarefa editada",
+        "cat": "vocab"
+      }
+    ],
+    "acts_core_w1_ge1": [
+      {
+        "id": "ge1_edit1",
+        "type": "tf",
+        "prompt": "Edited question from the teacher: English is fun.",
+        "answer": true
+      }
+    ],
+    "cal_global": [
+      {
+        "id": "ev1",
+        "title": "Live class",
+        "date": "2026-03-10",
+        "type": "class"
+      }
+    ],
+    "cal_st_1700000000000_ab12": [
+      {
+        "id": "ev2",
+        "title": "Class with Ana",
+        "date": "2026-03-11",
+        "type": "class"
+      }
+    ],
+    "payments": [
+      {
+        "id": "pay_1",
+        "name": "Ana Teste",
+        "sid": "st_1700000000000_ab12",
+        "amount": 300,
+        "month": "2026-03",
+        "dueDay": 5,
+        "status": "pago"
+      }
+    ],
+    "cadastros_pendentes": [
+      {
+        "id": "cp1",
+        "nome": "Eva",
+        "email": "eva@example.com",
+        "senha": "plain"
+      }
+    ]
+  }
+}

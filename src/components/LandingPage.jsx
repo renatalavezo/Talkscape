@@ -2,8 +2,7 @@ import { useState } from 'react'
 import { useIsMobile } from '../hooks/useIsMobile'
 import Logo from './Logo'
 import Icon from './Icon'
-import { dbLoadStrict, dbSave } from '../firebase'
-import { hashPassword } from '../utils'
+import { createLearnerAccount, authErrorMessage } from '../auth/accounts'
 import { AVATARS } from '../constants/avatars'
 import { JOURNEYS } from '../constants/journeys'
 import heroStudentImg from '../assets/hero-student.jpg'
@@ -260,23 +259,21 @@ export default function LandingPage({ onStudent, onCourse, onTeacher }) {
     if (senha.trim().length < 6) { setErr('A senha deve ter pelo menos 6 caracteres.'); return }
     setLoading(true); setErr('')
     try {
-      const fresh = await dbLoadStrict() // never treat a failed read as an empty database
-      const em = email.trim().toLowerCase()
-      const hashed = await hashPassword(senha.trim())
+      // Firebase Auth account + INACTIVE profile (server rules forbid anything
+      // else), so registering never grants access by itself.
       const avatar = AVATARS[Math.floor(Math.random() * AVATARS.length)]
-      const id = `${tipo === 'particular' ? 'st' : 'cs'}_${Date.now()}_${Math.random().toString(36).slice(2,6)}`
+      const createdAt = new Date().toISOString().slice(0, 10)
       if (tipo === 'particular') {
-        const students = Array.isArray(fresh.students) ? fresh.students : Object.values(fresh.students || {})
-        const username = nome.trim().toLowerCase().replace(/\s+/g, '.').replace(/[^a-z0-9.]/g, '') + '_' + id.slice(-4)
-        await dbSave({ ...fresh, students: [...students, { id, name: nome.trim(), username, email: em, phone: phone.trim(), password: hashed, avatar, active: false, createdAt: new Date().toISOString().slice(0,10) }] })
+        const username = nome.trim().toLowerCase().replace(/\s+/g, '.').replace(/[^a-z0-9.]/g, '') + '_' + Math.random().toString(36).slice(2, 6)
+        await createLearnerAccount({ email, password: senha, list: 'students', selfProfile: { name: nome.trim(), username, phone: phone.trim(), avatar, createdAt } })
       } else {
-        const cursos = Array.isArray(fresh.courseStudents) ? fresh.courseStudents : Object.values(fresh.courseStudents || {})
-        await dbSave({ ...fresh, courseStudents: [...cursos, { id, name: nome.trim(), email: em, password: hashed, active: false, avatar, createdAt: new Date().toISOString().slice(0,10) }] })
+        await createLearnerAccount({ email, password: senha, list: 'courseStudents', selfProfile: { name: nome.trim(), avatar, createdAt } })
       }
+      setLoading(false)
       setShowModal(false)
       setDone(true)
     } catch(e) {
-      setErr('Erro ao salvar. Tente novamente.'); setLoading(false)
+      setErr(authErrorMessage(e, 'pt')); setLoading(false)
     }
   }
 

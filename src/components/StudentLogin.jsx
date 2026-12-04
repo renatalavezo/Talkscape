@@ -3,7 +3,7 @@ import { ir, pp, S } from '../constants/styles'
 import Logo from './Logo'
 import Icon from './Icon'
 
-export default function StudentLogin({ t, lang, setLang, u, setU, p, setP, err, busy, onLogin, onBack, onRegister }) {
+export default function StudentLogin({ t, lang, setLang, u, setU, p, setP, err, info, busy, onLogin, onForgot, onBack, onRegister }) {
   return (
     <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: `linear-gradient(145deg,${B.marrom},${B.laranja} 55%,${B.rosa})`, padding: 20 }}>
       <div style={{ background: B.white, borderRadius: 24, padding: '44px 36px', maxWidth: 380, width: '100%', boxShadow: '0 40px 80px rgba(44,24,16,0.3)' }}>
@@ -15,18 +15,28 @@ export default function StudentLogin({ t, lang, setLang, u, setU, p, setP, err, 
         </h2>
 
         <div style={{ marginBottom: 12 }}>
-          <label style={S.lbl}>Email</label>
-          <input style={S.inp} placeholder="seu@email.com"
+          <label htmlFor="s-login-id" style={S.lbl}>{lang === 'pt' ? 'Email ou usuário' : 'Email or username'}</label>
+          <input id="s-login-id" style={S.inp} placeholder="seu@email.com" autoComplete="username" autoCapitalize="none"
             value={u} onChange={e => setU(e.target.value)} onKeyDown={e => e.key === 'Enter' && onLogin()} />
         </div>
         <div style={{ marginBottom: 20 }}>
-          <label style={S.lbl}>{lang === 'pt' ? 'Senha' : 'Password'}</label>
-          <input type="password" style={S.inp} placeholder="••••••••"
+          <label htmlFor="s-login-pass" style={S.lbl}>{lang === 'pt' ? 'Senha' : 'Password'}</label>
+          <input id="s-login-pass" type="password" autoComplete="current-password" style={S.inp} placeholder="••••••••"
             value={p} onChange={e => setP(e.target.value)} onKeyDown={e => e.key === 'Enter' && onLogin()} />
         </div>
 
+        <div style={{ textAlign: 'right', marginTop: -10, marginBottom: 14 }}>
+          <button type="button" onClick={onForgot} style={{ background: 'none', border: 'none', color: B.marrom, fontSize: 12, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit', textDecoration: 'underline' }}>
+            {lang === 'pt' ? 'Esqueci minha senha' : 'Forgot my password'}
+          </button>
+        </div>
+        {info && (
+          <div role="status" style={{ background: '#EEF2EB', borderRadius: 10, padding: '10px 14px', marginBottom: 14 }}>
+            <p style={{ ...ir(600, 12), color: '#445438' }}>{info}</p>
+          </div>
+        )}
         {err && (
-          <div style={{ background: '#FEE2E2', borderRadius: 10, padding: '10px 14px', marginBottom: 16, display: 'flex', gap: 8 }}>
+          <div role="alert" style={{ background: '#FEE2E2', borderRadius: 10, padding: '10px 14px', marginBottom: 16, display: 'flex', gap: 8 }}>
             <Icon name="warning" size={14} color="#DC2626" />
             <p style={{ ...ir(600, 12), color: '#DC2626' }}>{err}</p>
           </div>

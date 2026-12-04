@@ -1,0 +1,118 @@
+// Security Rules tests against the Firebase emulators (database.rules.json).
+// Run: npm run test:rules   (starts the emulators, seeds fake data, runs this)
+import { test, before } from 'node:test'
+import assert from 'node:assert/strict'
+import { seed, ACCOUNTS, AUTH, DB, NS, dbAdmin } from './seed.mjs'
+
+const tokens = {}
+async function signIn(email, password) {
+  const r = await fetch(`${AUTH}/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=fake`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password, returnSecureToken: true }),
+  })
+  const j = await r.json()
+  if (!j.idToken) throw new Error(`sign-in failed for ${email}: ${JSON.stringify(j)}`)
+  return j
+}
+async function signUp(email, password) {
+  const r = await fetch(`${AUTH}/identitytoolkit.googleapis.com/v1/accounts:signUp?key=fake`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password, returnSecureToken: true }),
+  })
+  return r.json()
+}
+// Returns the HTTP status of a request made as `who` (undefined = anonymous).
+async function as(who, method, path, body) {
+  const token = who === undefined ? undefined : (tokens[who] ?? who) // account name or raw ID token
+  if (who !== undefined && !token) throw new Error(`no token for ${who}`)
+  const auth = token ? `&auth=${token}` : ''
+  const r = await fetch(`${DB}/${path}.json?ns=${NS}${auth}`, { method, body: body === undefined ? undefined : JSON.stringify(body) })
+  return r.status
+}
+const OK = 200, DENIED = 401
+const A = ACCOUNTS.ana.uid, C = ACCOUNTS.caio.uid, D = ACCOUNTS.dora.uid
+
+before(async () => {
+  await seed()
+  for (const [k, a] of Object.entries(ACCOUNTS)) tokens[k] = (await signIn(a.email, a.password)).idToken
+})
+
+test('visitors (not signed in) can read and write nothing', async () => {
+  assert.equal(await as(undefined, 'GET', ''), DENIED)
+  assert.equal(await as(undefined, 'GET', 'talkscape_v1'), DENIED)
+  assert.equal(await as(undefined, 'GET', 'talkscape_v1/students'), DENIED)
+  assert.equal(await as(undefined, 'GET', `talkscape_v1/students/${A}`), DENIED)
+  assert.equal(await as(undefined, 'GET', 'roles'), DENIED)
+  assert.equal(await as(undefined, 'PUT', 'talkscape_v1', { wiped: true }), DENIED)
+  assert.equal(await as(undefined, 'PUT', `talkscape_v1/students/x`, { id: 'x', active: false }), DENIED)
+})
+
+test('a learner reads only her own profile and data', async () => {
+  assert.equal(await as('ana', 'GET', `talkscape_v1/students/${A}`), OK)
+  assert.equal(await as('ana', 'GET', `talkscape_v1/users/${A}`), OK)
+  assert.equal(await as('ana', 'GET', 'talkscape_v1/content'), OK)
+  assert.equal(await as('ana', 'GET', `roles/${A}`), OK)
+  // other learners, lists, teacher-only data
+  assert.equal(await as('ana', 'GET', 'talkscape_v1'), DENIED)
+  assert.equal(await as('ana', 'GET', 'talkscape_v1/students'), DENIED)
+  assert.equal(await as('ana', 'GET', `talkscape_v1/students/${C}`), DENIED)
+  assert.equal(await as('ana', 'GET', `talkscape_v1/users/${D}`), DENIED)
+  assert.equal(await as('ana', 'GET', `talkscape_v1/private/${A}`), DENIED, 'teacher diary about Ana is private')
+  assert.equal(await as('ana', 'GET', 'talkscape_v1/payments'), DENIED)
+  assert.equal(await as('ana', 'GET', 'talkscape_v1/cadastros_pendentes'), DENIED)
+  assert.equal(await as('ana', 'GET', `roles/${ACCOUNTS.teacher.uid}`), DENIED)
+})
+
+test('a learner writes only her own progress, never levels, journeys or access', async () => {
+  assert.equal(await as('ana', 'PUT', `talkscape_v1/users/${A}/jsd_${A}`, { ge1: true, ge2: true }), OK)
+  assert.equal(await as('ana', 'PUT', `talkscape_v1/users/${A}/avatar_${A}`, 'Lily'), OK)
+  assert.equal(await as('ana', 'PUT', `talkscape_v1/users/${A}/actScore_${A}_ge2`, 90), OK)
+  // teacher-authored keys
+  assert.equal(await as('ana', 'PUT', `talkscape_v1/users/${A}/lv_${A}`, 'C2'), DENIED)
+  assert.equal(await as('ana', 'PUT', `talkscape_v1/users/${A}/jrn_${A}`, 'business'), DENIED)
+  assert.equal(await as('ana', 'PUT', `talkscape_v1/users/${A}/fb_${A}`, 'self-praise'), DENIED)
+  assert.equal(await as('ana', 'PUT', `talkscape_v1/users/${A}`, {}), DENIED, 'cannot wipe her whole folder')
+  // other people / shared areas
+  assert.equal(await as('ana', 'PUT', `talkscape_v1/users/${D}/cjsd_${D}`, {}), DENIED)
+  assert.equal(await as('ana', 'PUT', `talkscape_v1/students/${A}/active`, true), DENIED)
+  assert.equal(await as('ana', 'PUT', `talkscape_v1/students/${A}`, { id: A, active: false, email: 'ana@example.com' }), DENIED, 'profile exists: no rewrite')
+  assert.equal(await as('ana', 'PUT', 'talkscape_v1/content/acts_core_w1_ge1', []), DENIED)
+  assert.equal(await as('ana', 'PUT', `roles/${A}`, 'admin'), DENIED, 'cannot promote herself')
+})
+
+test('an inactive learner (registered, not enrolled) gets no content and cannot write', async () => {
+  assert.equal(await as('caio', 'GET', `talkscape_v1/students/${C}`), OK, 'can see her own pending profile')
+  assert.equal(await as('caio', 'GET', 'talkscape_v1/content'), DENIED)
+  assert.equal(await as('caio', 'PUT', `talkscape_v1/users/${C}/jsd_${C}`, { ge1: true }), DENIED)
+})
+
+test('course learners: active ones read content and write their own course progress', async () => {
+  assert.equal(await as('dora', 'GET', `talkscape_v1/courseStudents/${D}`), OK)
+  assert.equal(await as('dora', 'GET', 'talkscape_v1/content'), OK)
+  assert.equal(await as('dora', 'PUT', `talkscape_v1/users/${D}/cjsd_${D}`, { ge1: true, ge2: true }), OK)
+  assert.equal(await as('dora', 'GET', 'talkscape_v1/courseStudents'), DENIED)
+})
+
+test('self-registration creates only an inactive, basic profile', async () => {
+  const s = await signUp('nova@example.com', 'senhaNova1')
+  const uid = s.localId, tok = s.idToken
+  const base = { id: uid, name: 'Nova', email: 'nova@example.com', avatar: 'Lily', createdAt: '2026-12-04' }
+  assert.equal(await as(tok, 'PUT', `talkscape_v1/students/${uid}`, { ...base, active: true }), DENIED, 'cannot self-activate')
+  assert.equal(await as(tok, 'PUT', `talkscape_v1/students/${uid}`, { ...base, active: false, jid: 'core' }), DENIED, 'cannot pick a journey')
+  assert.equal(await as(tok, 'PUT', `talkscape_v1/students/${uid}`, { ...base, active: false, email: 'other@example.com' }), DENIED, 'must use own email')
+  assert.equal(await as(tok, 'PUT', `talkscape_v1/students/someone-else`, { ...base, id: 'someone-else', active: false }), DENIED)
+  assert.equal(await as(tok, 'PUT', `talkscape_v1/students/${uid}`, { ...base, active: false, phone: '11 9' }), OK)
+  assert.equal(await as(tok, 'PATCH', `talkscape_v1/students/${uid}`, { active: true }), DENIED, 'no later self-edits')
+  assert.equal(await as(tok, 'GET', 'talkscape_v1/content'), DENIED)
+})
+
+test('the teacher reads everything and manages learners, but cannot grant roles', async () => {
+  assert.equal(await as('teacher', 'GET', 'talkscape_v1'), OK)
+  assert.equal(await as('teacher', 'GET', `talkscape_v1/private/${A}`), OK)
+  assert.equal(await as('teacher', 'PUT', `talkscape_v1/students/${C}/active`, true), OK)
+  assert.equal(await as('teacher', 'PUT', `talkscape_v1/users/${A}/lv_${A}`, 'B2'), OK)
+  assert.equal(await as('teacher', 'PUT', 'talkscape_v1/content/jBase_core_w2', [{ id: 't', en: 'x', pt: 'x', cat: 'vocab' }]), OK)
+  assert.equal(await as('teacher', 'PUT', `roles/${A}`, 'teacher'), DENIED)
+  assert.equal(await as('teacher', 'PUT', '', { wiped: true }), DENIED, 'cannot touch anything outside talkscape_v1')
+  // activation took effect for Caio
+  assert.equal(await as('caio', 'GET', 'talkscape_v1/content'), OK)
+  assert.equal((await dbAdmin('GET', `talkscape_v1/users/${A}/lv_${A}`)), 'B2')
+})

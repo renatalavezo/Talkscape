@@ -53,10 +53,17 @@ Both login types (by email, or by username for individual learners) with legacy 
 | S5 | ~~High~~ fixed | Landing-page sign-up used `dbLoad()`, which turns a failed read into `{}`, and then `set()` the root. **A network error during a public sign-up would have erased the database.** Fixed in Phase 2 (`dbLoadStrict`). |
 | S6 | Info | The Firebase web config in `src/firebase.js` is **not a secret** (it is designed to be public). It should still be restricted to the TalkScape domains in Google Cloud Console → APIs & Services → Credentials (HTTP referrers). |
 
-S1–S3 cannot be fixed safely by editing rules alone: the app has no authenticated identity that rules could check. Closing the rules today would lock everyone out. **Moving to Firebase Authentication (Phase 4) is the fix**, as planned below.
+**Update (S1–S4 addressed in code; they take effect once the cutover in `docs/SECURITY.md` is carried out):**
+- Firebase Authentication now handles every login.
+- Roles live in `/roles/{uid}` and can only be written from the Console.
+- Per-owner data paths are enforced by `database.rules.json`, and those rules are covered by emulator tests.
+- Writes go per key, never to the whole root.
+- `VITE_TEACHER_PASS` and `teacherPass` are gone.
+
+The original plan had this as Phase 4; it was brought forward.
 
 ## 4. Other bugs and limitations found
-- **Learners never see teacher-edited content.** `studentDbSlice()` drops the global keys `acts_*` and `jBase_*`, so edited activities and journey-base overrides only appear in the teacher's preview, not for logged-in learners. (Not changed yet: the fix should ship with the Phase 3 data-layer work so it can be tested together.)
+- ~~**Learners never see teacher-edited content.**~~ Fixed: learners now receive `content/` (edited activities and journey weeks). `studentDbSlice()` drops the global keys `acts_*` and `jBase_*`, so edited activities and journey-base overrides only appear in the teacher's preview, not for logged-in learners. (Not changed yet: the fix should ship with the Phase 3 data-layer work so it can be tested together.)
 - `cjrn_<id>` is written when a course student is created but never read (`CourseApp` uses `student.jid`/`jids`). It is harmless.
 - `dbSave()` swallows errors, so the landing sign-up can show "Cadastro recebido!" even when the save failed.
 - Renata's photo on the landing page is hot-linked from `i.imgur.com`. It does not work offline, and it fails wherever imgur is blocked. It should be moved into `src/assets`.

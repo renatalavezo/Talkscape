@@ -1,7 +1,6 @@
 import { useState } from 'react'
 import { CAT } from '../constants/colors'
 import { D, serifD, sansD } from '../constants/dashColors'
-import { hashPassword } from '../utils'
 import { JOURNEY_MAP } from '../constants/journeys'
 import { JOURNEY_RESOURCES, TYPE_ICON, pickResource, levelHint } from '../constants/journeyResources'
 import { DEFAULT_ACTIVITIES } from '../constants/defaultActivities'
@@ -30,7 +29,7 @@ const LEVEL_LABEL = {
   advanced:     { pt: 'Avançado',      en: 'Advanced' },
 }
 
-export default function CourseApp({ lang, sid, courseStudents, db, upDb, onLogout }) {
+export default function CourseApp({ lang, sid, courseStudents, db, upDb, onLogout, onChangePassword }) {
   const [tab, setTab] = useState('journey')
   const [selWeek, setSelWeek] = useState(null)
   const [selJid, setSelJid] = useState(null)
@@ -456,8 +455,9 @@ export default function CourseApp({ lang, sid, courseStudents, db, upDb, onLogou
               </p>}
               <button style={{ marginTop: 12, width: '100%', background: D.orange, color: '#fff', border: 'none', fontFamily: 'inherit', fontWeight: 700, fontSize: 14, padding: 13, borderRadius: 12, cursor: 'pointer' }} onClick={async () => {
                 if (newPwd.trim().length < 6) { setPwdMsg(pt ? 'Mínimo 6 caracteres.' : 'Minimum 6 characters.'); return }
-                const hashed = await hashPassword(newPwd.trim())
-                upDb({ [`pwd_${sid}`]: hashed })
+                if (!onChangePassword) { setPwdMsg(pt ? 'Indisponível na pré-visualização.' : 'Not available in preview.'); return }
+                const errMsg = await onChangePassword(newPwd.trim())
+                if (errMsg) { setPwdMsg(errMsg); return }
                 setNewPwd(''); setPwdMsg('ok')
               }}>{pt ? 'Salvar nova senha' : 'Save new password'}</button>
             </div>

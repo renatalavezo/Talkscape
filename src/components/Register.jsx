@@ -2,11 +2,11 @@ import { useState } from 'react'
 import { B } from '../constants/colors'
 import { ir, pp, S } from '../constants/styles'
 import { AVATARS } from '../constants/avatars'
-import { hashPassword } from '../utils'
+import { createLearnerAccount, authErrorMessage } from '../auth/accounts'
 import Logo from './Logo'
 import Icon from './Icon'
 
-export default function Register({ lang, onBack, students, upDb }) {
+export default function Register({ lang, onBack }) {
   const [name,  setName]  = useState('')
   const [email, setEmail] = useState('')
   const [phone, setPhone] = useState('')
@@ -22,24 +22,23 @@ export default function Register({ lang, onBack, students, upDb }) {
       setErr(pt ? 'Preencha todos os campos.' : 'Please fill all fields.')
       return
     }
-    const emailNorm = email.trim().toLowerCase()
-    if (students.some(s => (s.email || '').toLowerCase() === emailNorm)) {
-      setErr(pt ? 'Este email já está cadastrado.' : 'This email is already registered.')
+    if (pass.trim().length < 6) {
+      setErr(pt ? 'A senha precisa ter pelo menos 6 caracteres.' : 'The password needs at least 6 characters.')
       return
     }
-    setBusy(true)
+    setBusy(true); setErr('')
     try {
-      const hashed  = await hashPassword(pass.trim())
-      const id      = `st_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`
-      const avatar  = AVATARS[Math.floor(Math.random() * AVATARS.length)]
-      const username = name.trim().toLowerCase().replace(/\s+/g, '.').replace(/[^a-z0-9.]/g, '') + '_' + id.slice(-4)
-      const newStudent = {
-        id, name: name.trim(), email: emailNorm, phone: phone.trim(),
-        username, password: hashed, avatar, active: false,
-        createdAt: new Date().toISOString().slice(0, 10),
-      }
-      upDb({ students: [...students, newStudent] })
+      // Creates the Firebase Auth account and an INACTIVE profile; the server
+      // rules refuse anything else, so registering never grants access.
+      const avatar = AVATARS[Math.floor(Math.random() * AVATARS.length)]
+      const username = name.trim().toLowerCase().replace(/\s+/g, '.').replace(/[^a-z0-9.]/g, '') + '_' + Math.random().toString(36).slice(2, 6)
+      await createLearnerAccount({
+        email, password: pass, list: 'students',
+        selfProfile: { name: name.trim(), phone: phone.trim(), username, avatar, createdAt: new Date().toISOString().slice(0, 10) },
+      })
       setDone(true)
+    } catch (e) {
+      setErr(authErrorMessage(e, lang))
     } finally {
       setBusy(false)
     }

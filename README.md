@@ -14,9 +14,19 @@ npm run icons      # regenerate public/icons/* from scripts/icon-art.mjs
 
 Deploy: `firebase deploy --only hosting` (project `talkscape-by-renata`).
 
+> ⚠️ **Do not deploy this version on its own.** It requires Firebase Authentication accounts and the migrated data layout. Follow the cutover in `docs/SECURITY.md` §3, which deploys the rules, migrates the data and then deploys hosting, in that order.
+
 ## Configuration
-- `VITE_TEACHER_PASS` (in `.env`, see `.env.example`): **must be set** for production builds. Without it, the teacher-area fallback password is a known default. This shared password is temporary until Phase 4 (see `docs/AUDIT.md`).
+There are **no secret environment variables**. Do not put passwords or keys in `VITE_*` variables: Vite copies them in plain text into the public JavaScript.
+Access control is enforced by Firebase Authentication and `database.rules.json`. See `docs/SECURITY.md` for the roles, the rules, and the step-by-step production cutover.
+
+## Tests
+```bash
+npm run test:rules   # Security Rules tests in the Firebase emulators (needs firebase-tools + Java)
+npm run emulators    # local Auth + Database emulators; then: node tests/emulator/seed.mjs
+```
 
 ## Docs
 - `docs/AUDIT.md`: architecture, data model, security findings, migration plan.
 - `docs/PWA.md`: manifest, service worker, caching, update and offline behaviour.
+- `docs/SECURITY.md`: authentication, roles, Security Rules, migration and rollback.
