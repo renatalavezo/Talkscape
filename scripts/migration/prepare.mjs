@@ -8,12 +8,15 @@
 // Outputs (outDir, default ./migration-output — git-ignored, contains password
 // hashes and personal data: keep it private and delete it after the cutover):
 //   canary.json          → import FIRST; then verify-login.mjs proves the hash settings work
+//   canary-logins.json   → the throwaway canary emails/passwords to check (verify-login --file)
 //   auth-import.json     → firebase auth:import auth-import.json --hash-algo=SHA256 --rounds=1
 //   talkscape_v1.json    → Realtime Database console: import at /talkscape_v1
 //   report.md            → what was migrated and what needs attention
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import { createHash, randomBytes } from 'node:crypto'
-import { join, resolve } from 'node:path'
+import { join, resolve, relative, dirname, isAbsolute } from 'node:path'
+import { execFileSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 import { RECORD_LISTS, pathForKey, isDroppedKey, cleanRecord } from '../../src/data/paths.js'
 import { usernameToEmail } from '../../src/auth/loginId.js'
 
@@ -25,6 +28,23 @@ if (!inputPath) {
   process.exit(2)
 }
 const outDir = resolve(outDirArg || 'migration-output')
+
+// ---- never write hashes/personal data where Git or Hosting could pick them up ----
+const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
+const inside = (p, dir) => { const r = relative(dir, p); return r === '' || (!r.startsWith('..') && !isAbsolute(r)) }
+const gitIgnored = p => { try { execFileSync('git', ['check-ignore', '-q', p], { cwd: repo, stdio: 'ignore' }); return true } catch { return false } }
+const hasGit = (() => { try { execFileSync('git', ['rev-parse'], { cwd: repo, stdio: 'ignore' }); return true } catch { return false } })()
+if (inside(outDir, repo)) {
+  if (['dist', 'public', 'src'].some(d => inside(outDir, join(repo, d)))) {
+    console.error(`Recusado: ${outDir} fica dentro de dist/, public/ ou src/, que vão para o site publicado.`); process.exit(1)
+  }
+  if (hasGit && !gitIgnored(join(outDir, 'auth-import.json'))) {
+    console.error(`Recusado: ${outDir} está dentro do repositório e NÃO é ignorado pelo Git. Use migration-output/ (já ignorada) ou uma pasta fora do projeto.`); process.exit(1)
+  }
+}
+if (inside(resolve(inputPath), repo) && hasGit && !gitIgnored(resolve(inputPath)) && !inside(resolve(inputPath), join(repo, 'tests/fixtures'))) {
+  console.warn(`\n⚠️  ATENÇÃO: o export ${inputPath} está dentro do repositório e não é ignorado pelo Git. Mova-o para fora do projeto para não versioná-lo por engano.\n`)
+}
 
 const raw = JSON.parse(readFileSync(inputPath, 'utf8'))
 // Accept either a full-database export or an export of /talkscape_v1 itself.
@@ -53,16 +73,31 @@ for (const [list, recs] of Object.entries(lists)) for (const r of recs) {
 
 // ---- Firebase Auth accounts (uid = existing id, passwords preserved) ----
 const sha256b64 = s => createHash('sha256').update(s, 'utf8').digest('base64')
+
+// The old app (utils.checkPassword at 258ac60) accepted two stored formats:
+//  - 64 lowercase hex chars = SHA-256(UTF-8 of the trimmed password) → same bytes, re-encoded as base64;
+//  - anything else = legacy plain text, compared after trim → hashed here the same way.
+// Firebase then checks SHA256(password typed) against these bytes (--hash-algo=SHA256 --rounds=1).
+function legacyToFirebaseHash(stored) {
+  if (/^[0-9a-f]{64}$/.test(String(stored))) return { kind: 'hex', passwordHash: Buffer.from(String(stored), 'hex').toString('base64') }
+  return { kind: 'plain', passwordHash: sha256b64(String(stored).trim()) }
+}
 const users = []
 const byEmail = new Map()
 let plaintext = 0, hashed = 0, withoutPassword = 0
 const usernameButHasEmail = []
+const shortPlain = []
 
 for (const [list, recs] of Object.entries(lists)) for (const r of recs) {
   const id = String(r.id)
   const email = String(r.email || '').trim().toLowerCase()
   const authEmail = email || (list === 'students' && r.username ? usernameToEmail(r.username) : '')
   if (!authEmail) { problem(`${r.name || id} (${list}, id \`${id}\`) não tem email nem usuário: não há como entrar. Adicione um email antes de migrar.`); continue }
+  if (!email && authEmail) {
+    const u = String(r.username).trim()
+    if (u.includes('@')) problem(`${r.name || id}: o usuário \`${u}\` contém "@", e o login novo trataria isso como email. Dê um email a ela ou troque o usuário antes de migrar.`)
+    if (authEmail.split('@')[0].length > 64) problem(`${r.name || id}: o usuário \`${u}\` é longo demais para virar login (máx. ~60 caracteres simples). Troque o usuário antes de migrar.`)
+  }
   if (email && r.username) usernameButHasEmail.push(`${r.name || id} — entrará com **${email}** (não mais com o usuário \`${r.username}\`)`)
 
   // Same precedence the old login used: a changed password (pwd_<id>) wins.
@@ -71,11 +106,11 @@ for (const [list, recs] of Object.entries(lists)) for (const r of recs) {
   if (!stored) {
     withoutPassword++
     problem(`${r.name || id} (${list}) não tem senha salva: ${email ? 'precisará usar "Esqueci minha senha".' : 'sem email, precisará que a professora recrie a conta.'}`)
-  } else if (/^[0-9a-f]{64}$/.test(String(stored))) {
-    user.passwordHash = Buffer.from(String(stored), 'hex').toString('base64'); hashed++
   } else {
-    // Legacy plain-text password: hash it exactly as the old login compared it (trimmed).
-    user.passwordHash = sha256b64(String(stored).trim()); plaintext++
+    const h = legacyToFirebaseHash(stored)
+    user.passwordHash = h.passwordHash
+    if (h.kind === 'hex') hashed++
+    else { plaintext++; if (String(stored).trim().length < 6) shortPlain.push(r.name || id) }
   }
   users.push(user)
   const k = authEmail
@@ -110,18 +145,30 @@ for (const [key, val] of Object.entries(node)) {
 // ---- write ----
 const blocked = conflicts.length && !allowConflicts
 mkdirSync(outDir, { recursive: true })
-// Canary: a throwaway account hashed exactly like the real ones (SHA-256 of
-// the trimmed password). Import it alone first and check it can sign in
-// before importing real learners. Delete it afterwards.
-const canaryPassword = randomBytes(9).toString('base64url')
-const canaryEmail = usernameToEmail('migration-canary')
+// Canaries: throwaway accounts that go through the SAME conversion as the real
+// ones, one per case the old app allowed. Import them alone first and check
+// each one signs in before importing real learners. Delete them afterwards.
+const hexOf = p => createHash('sha256').update(p.trim(), 'utf8').digest('hex') // what the old app stored
+const rnd = () => randomBytes(6).toString('base64url')
+const canaryCases = [
+  { what: 'hash SHA-256 do app antigo', typed: `Canario-${rnd()}`, store: p => hexOf(p) },
+  { what: 'senha antiga em texto puro, com espaços em volta', typed: `Canario ${rnd()}`, store: p => `  ${p}  ` },
+  { what: 'senha curta (5 caracteres), que o app antigo aceitava', typed: rnd().slice(0, 5), store: p => hexOf(p) },
+  { what: 'acentos, ç e espaço no meio', typed: `Ção ñé ${rnd()}`, store: p => hexOf(p) },
+]
+const canaries = canaryCases.map((c, i) => {
+  const email = usernameToEmail(`migration-canary-${i + 1}`)
+  return { auth: { localId: `migration-canary-${i + 1}`, email, emailVerified: false, passwordHash: legacyToFirebaseHash(c.store(c.typed)).passwordHash }, login: { email, password: c.typed, what: c.what } }
+})
 if (!blocked) {
-  writeFileSync(join(outDir, 'canary.json'), JSON.stringify({ users: [{ localId: 'migration-canary', email: canaryEmail, emailVerified: false, passwordHash: sha256b64(canaryPassword) }] }, null, 1))
+  writeFileSync(join(outDir, 'canary.json'), JSON.stringify({ users: canaries.map(c => c.auth) }, null, 1))
+  writeFileSync(join(outDir, 'canary-logins.json'), JSON.stringify(canaries.map(c => c.login), null, 1))
   writeFileSync(join(outDir, 'auth-import.json'), JSON.stringify({ users }, null, 1))
   writeFileSync(join(outDir, 'talkscape_v1.json'), JSON.stringify(tree))
 }
 const uniq = a => [...new Set(a)]
 note(`Contas para o Firebase Auth: ${users.length} (hash SHA-256 existente: ${hashed}; senha antiga em texto puro, agora com hash: ${plaintext}; sem senha: ${withoutPassword}).`)
+if (shortPlain.length) note(`Senhas em texto puro com menos de 6 caracteres: ${shortPlain.join(', ')} (o canário de senha curta mostra se elas entram).`)
 note(`Perfis: ${Object.keys(tree.students).length} alunas particulares, ${Object.keys(tree.courseStudents).length} alunas de curso (campos de senha removidos).`)
 note(`Chaves movidas: ${placed.users} para users/ (visíveis à aluna), ${placed.private} para private/ (só professora), ${placed.content} para content/.`)
 note(`Chaves só da professora no topo: ${uniq(teacherOnly).join(', ') || '—'}.`)
@@ -142,5 +189,5 @@ ${usernameButHasEmail.map(p => `- ${p}`).join('\n') || '- Nenhuma.'}
 `
 writeFileSync(join(outDir, 'report.md'), md)
 console.log(md)
-console.log(blocked ? `\nNada para importar foi gerado. Relatório: ${join(outDir, 'report.md')}` : `\nArquivos em ${outDir}\n\nConta-canário: ${canaryEmail}\nSenha-canário: ${canaryPassword}\n(veja docs/SECURITY.md, passo "canário")`)
+console.log(blocked ? `\nNada para importar foi gerado. Relatório: ${join(outDir, 'report.md')}` : `\nArquivos em ${outDir}\nCanários: ${canaries.length} contas descartáveis em canary.json; teste com\n  npm run migrate:verify-login -- --file ${join(outDir, 'canary-logins.json')}`)
 process.exit(blocked ? 1 : 0)

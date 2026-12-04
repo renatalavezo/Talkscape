@@ -79,7 +79,16 @@ export function flatten(tree = {}) {
   const flat = {}
   for (const [k, v] of Object.entries(tree || {})) {
     if (k === 'users' || k === 'private') {
-      for (const keys of Object.values(v || {})) Object.assign(flat, keys)
+      // Keep only keys that really belong to the folder they sit in, so a
+      // learner can never plant data that the teacher would see as someone
+      // else's (the rules enforce this too; this is the second line of defence).
+      const ids = [
+        ...Object.keys(tree.users || {}), ...Object.keys(tree.private || {}),
+        ...RECORD_LISTS.flatMap(l => Object.keys(tree[l] || {})),
+      ]
+      for (const [id, keys] of Object.entries(v || {})) {
+        for (const [key, val] of Object.entries(keys || {})) if (ownerOf(key, ids) === id) flat[key] = val
+      }
     } else if (k === 'content') {
       Object.assign(flat, v)
     } else if (RECORD_LISTS.includes(k)) {

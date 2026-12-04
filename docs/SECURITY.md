@@ -33,56 +33,213 @@ Nada disso era validado pelo Firebase. **`VITE_TEACHER_PASS` não deve ser usada
 - **Firestore:** o TalkScape não usa Firestore. Regras do Firestore não protegeriam os dados, que estão no Realtime Database. As regras equivalentes estão em `database.rules.json`.
 
 ### Limites conhecidos (por honestidade)
-- **O currículo-base das jornadas está no JavaScript do app** (`src/constants/journeys.js`, `defaultActivities.js`). Quem inspecionar o código consegue ler esse texto. O que está protegido são os dados das alunas e o conteúdo **editado** pela professora. Para proteger o currículo inteiro, ele precisaria ir para `content/` no banco (trabalho futuro).
-- **A professora não consegue redefinir a senha de uma aluna.** Isso exige um servidor (Cloud Function, plano Blaze). Hoje:
+- **O currículo-base das jornadas está no JavaScript do app** (`src/constants/journeys.js`, `defaultActivities.js`). Quem inspecionar o código consegue ler esse texto. O que está protegido são os dados das alunas e o conteúdo **editado** pela professora.
+- **A professora não consegue redefinir a senha de uma aluna** (isso exige um servidor: Cloud Function, plano Blaze). Hoje:
   - Alunas com email usam **"Esqueci minha senha"**.
-  - Alunas só com usuário precisam que a professora apague o perfil (e a conta em Authentication) e crie de novo.
+  - Alunas só com usuário precisam que a professora apague o perfil (e a conta em *Authentication*) e crie de novo.
 - **Apagar uma aluna no painel** remove o perfil e o acesso, mas a conta continua em *Authentication → Users*. Apague lá também.
-- **Mudança para as alunas:** quem tem email **e** usuário passa a entrar com o **email** (o relatório da migração lista quem é). Quem só tem usuário continua entrando com o usuário.
-- **Idioma:** o idioma da interface agora é preferência de cada aparelho. Antes, a troca de idioma valia para todo mundo.
+- **Quem tem email e usuário passa a entrar com o email** (o relatório da migração lista quem é).
+- **Cadastro público revela se um email já existe** ("Este email já está cadastrado"). É assim em qualquer cadastro do Firebase. Não revela nenhum outro dado.
+- **A aluna pode editar as próprias listas de dúvidas e tarefas de casa** (só as dela). Não há limite de tamanho por chave.
+- **Idioma:** agora é preferência de cada aparelho.
 
-## 3. Passo a passo da virada para produção
+## 3. Login por usuário (alunas sem email)
 
-> Ferramentas: Node 18+ e Firebase CLI (`npm i -g firebase-tools`, depois `firebase login`). Todos os comandos rodam na pasta do projeto.
+O Firebase Authentication (Email/Senha) só aceita um email como identificador. Para as alunas que só têm usuário, o app usa um **email sintético**, derivado do usuário por uma regra fixa (`src/auth/loginId.js`):
 
-### Antes da janela de manutenção (não afeta ninguém)
-1. **Ativar o login por email:** Console → *Authentication* → *Get started* → *Sign-in method* → **Email/Password** → ativar (deixe o "link por email" desativado).
-2. **Criar a conta da professora:** *Authentication* → *Users* → *Add user* → email da Renata + senha forte. **Copie o UID** que aparece na lista.
-3. **Idioma dos emails:** *Authentication* → *Templates* → idioma **Português (Brasil)**. Isso vale para o email de "Esqueci minha senha".
-4. **Teste-canário** (prova que as senhas atuais vão funcionar):
-   1. *Realtime Database* → ⋮ → **Export JSON** → salve como `export.json`, **fora** do repositório.
-   2. `npm run migrate:prepare -- export.json`. Isso imprime um email e uma senha de canário e gera `migration-output/`.
-   3. `firebase auth:import migration-output/canary.json --hash-algo=SHA256 --rounds=1`
-   4. `npm run migrate:verify-login -- <email-canário> <senha-canário>` deve responder **OK**.
-      - Se responder **FALHOU**: apague o canário em *Users*, repita o passo 3 com `--rounds=0` e verifique de novo. **Use nos passos seguintes o valor de `--rounds` que deu OK.** Se nenhum funcionar, pare aqui.
-   5. Apague a conta `migration-canary@…` em *Authentication → Users*.
-5. Leia `migration-output/report.md` e resolva o que estiver em **"Precisa de atenção"**: emails repetidos, alunas sem email nem usuário. Corrija no Console (*Data*) e repita o export.
+```
+bia            →  bia@alunos.talkscape-by-renata.firebaseapp.com
+Maria.Souza    →  maria.souza@alunos.talkscape-by-renata.firebaseapp.com
+joão           →  jo~e3o@alunos.talkscape-by-renata.firebaseapp.com   (letras fora de a-z0-9._- viram ~código)
+```
 
-### Janela de manutenção (cerca de 20 minutos; o app fica indisponível)
-6. **Travar o banco com as regras novas:** `firebase deploy --only database`. A partir daqui, o app antigo para de funcionar, e é isso que impede uma aba aberta de sobrescrever a migração.
-7. **Export final (backup):** *Realtime Database* → ⋮ → **Export JSON**. Guarde esse arquivo em lugar seguro: é o seu ponto de volta.
-8. `npm run migrate:prepare -- <export-final>.json` e confira o `report.md`.
-9. **Importar as contas:** `firebase auth:import migration-output/auth-import.json --hash-algo=SHA256 --rounds=1` (ou o `--rounds` que passou no canário).
-10. **Importar os dados:** *Realtime Database* → *Data* → clique no nó **`talkscape_v1`** → ⋮ → **Import JSON** → `migration-output/talkscape_v1.json`. Isso substitui só esse nó.
-11. **Dar o papel de professora:** na raiz do banco, `+` → nome `roles` → dentro dele, `+` → nome = **UID da Renata**, valor = `teacher` (como texto).
-12. **Publicar o app:** `npm run build && firebase deploy --only hosting`.
-13. **Testar:** entrar como professora (rodapé → "acesso restrito"), conferir a lista de alunas, entrar como uma aluna e marcar uma tarefa.
-14. **Apagar** a pasta `migration-output/` e as cópias locais dos exports que não forem o backup. Elas contêm hashes de senha e dados pessoais.
+- **Como o login funciona:** a aluna digita o usuário no campo "Email ou usuário". Se o texto não tem `@`, o próprio navegador calcula o email sintético e chama o login normal do Firebase. Igual ao app antigo, maiúsculas e espaços nas pontas não importam.
+- **Não existe tabela de busca nem servidor.** O app nunca consulta "qual é o email deste usuário". Por isso:
+  - nenhum email real é exposto;
+  - não há lista de usuários para baixar.
 
-### Depois
-- *Authentication* → *Settings* → **Authorized domains**: inclua o domínio próprio, se houver (os domínios `*.web.app` e `*.firebaseapp.com` já vêm incluídos).
-- Google Cloud Console → *APIs & Services* → *Credentials* → restrinja a chave web aos domínios do TalkScape.
-- Storage: se for ativado no futuro, `firebase deploy --only storage` publica `storage.rules`, que nega tudo.
+  É também por isso que quem tem email **e** usuário passa a entrar pelo email: oferecer o usuário exigiria uma busca de usuário → email, e essa busca revelaria o email real.
+- **O domínio `alunos.talkscape-by-renata.firebaseapp.com` não recebe emails.** Ninguém consegue receber nada lá, então "Esqueci minha senha" não se aplica a essas contas, e o app avisa isso.
+- **Proteção contra "reservar" um usuário:** qualquer pessoa consegue criar uma conta no Firebase com um endereço `@alunos…`. Mas:
+  - as regras **recusam** um cadastro público com esse domínio, então essa conta não ganha perfil, conteúdo nem acesso;
+  - o app recusa esse email no formulário antes de criar qualquer coisa.
+
+  O teste `nobody can self-register with a username address` comprova isso. Na migração, `auth-plan.mjs` **bloqueia** a importação se um desses endereços já pertencer a outra conta.
+- **Configuração recomendada:** *Authentication → Settings → User actions → Email enumeration protection* **ativada**. Assim, o login e o "Esqueci minha senha" não revelam se um email existe.
+
+## 4. Migração das senhas
+
+### De onde vêm
+Hoje, cada aluna tem em `talkscape_v1/students[]` ou `courseStudents[]` um campo `password` que guarda:
+- 64 caracteres hexadecimais minúsculos: SHA-256 (UTF-8) da senha sem espaços nas pontas; **ou**
+- texto puro, nos cadastros antigos.
+
+Se a aluna trocou a senha, `pwd_<id>` guarda o novo hash e vale no lugar do campo `password`. O script segue exatamente as regras de `checkPassword` do app antigo (commit `258ac60`).
+
+### Conversão (`scripts/migration/prepare.mjs`)
+```js
+function legacyToFirebaseHash(stored) {
+  if (/^[0-9a-f]{64}$/.test(stored))   // hash do app antigo: os mesmos 32 bytes, só re-codificados
+    return Buffer.from(stored, 'hex').toString('base64')
+  return sha256(stored.trim()).base64  // texto puro: o hash é calculado aqui, como o login antigo comparava
+}
+```
+- **O `uid` de cada conta é o id atual da aluna.** Todo o progresso continua ligado a ela.
+- **Importação:** `firebase auth:import … --hash-algo=SHA256 --rounds=1`. No login, o Firebase calcula SHA-256 do que a aluna digitou e compara com esses bytes. O app novo também tira os espaços das pontas antes de enviar, como o antigo.
+- **Ninguém precisa criar senha nova.** No primeiro login, o Firebase passa a guardar a senha no formato seguro dele.
+
+### Teste-canário
+`prepare.mjs` gera 4 contas descartáveis (`migration-canary-1…4@alunos…`) que passam pela **mesma função** das contas reais:
+
+| Canário | Caso do app antigo |
+|---|---|
+| 1 | hash SHA-256 como o app antigo gravava |
+| 2 | senha em texto puro com espaços em volta |
+| 3 | senha curta (5 caracteres): o app antigo aceitava, o Firebase só exige 6 ao **criar** |
+| 4 | acentos, `ç` e espaço no meio |
+
+1. Importe só o `canary.json`.
+2. Rode `npm run migrate:verify-login -- --file migration-output/canary-logins.json`. O script faz um login de verdade em cada conta.
+3. **Sucesso = os 4 respondem OK.** Uma falha que seja: **não importe as contas reais** (veja §6, R1).
+
+Se só o canário 3 falhar, as senhas curtas não entram. Nesse caso:
+- as alunas com email usam "Esqueci minha senha";
+- as outras são recriadas pela professora.
+
+Os testes offline (`npm run test:migration`) também comprovam, para cada caso e para as contas do arquivo de teste, que SHA-256 da senha digitada é igual ao hash importado. É exatamente a conta que o Firebase faz.
+
+### Senhas inválidas e contas duplicadas
+- **Sem senha salva:** listada em "Precisa de atenção". Com email, usa "Esqueci minha senha". Sem email, a professora recria.
+- **Sem email nem usuário, usuário com `@` ou longo demais:** listado em "Precisa de atenção". Corrija os dados e exporte de novo.
+- **Mesmo email ou usuário em duas alunas:** `prepare.mjs` **para e não gera nenhum arquivo de importação**.
+- **Email que já pertence a outra conta no Authentication** (a professora, um canário, alguém que "reservou" o endereço): `auth-plan.mjs` **para e não gera nada**. Isso é necessário porque a importação em massa do Firebase não confere duplicidade de email de forma confiável.
+
+## 5. Passo a passo da virada para produção
+
+> Ferramentas: Node 18+ e Firebase CLI (`npm i -g firebase-tools`, depois `firebase login`). Todos os comandos rodam na pasta do projeto e usam `--project talkscape-by-renata`, abreviado abaixo como `-P`.
+>
+> **Arquivos sensíveis** (backup, exports, `migration-output/`): contêm hashes e dados pessoais.
+> - O `.gitignore` já os ignora.
+> - `prepare.mjs` se recusa a gravar dentro de `dist/`, `public/`, `src/` ou em pasta não ignorada.
+> - Mesmo assim, guarde o backup **fora** do projeto, por exemplo em `~/talkscape-backup/`, num disco criptografado.
+
+### A. Antes (não afeta ninguém)
+1. **Ensaio obrigatório num projeto separado.**
+   1. Crie um projeto Firebase novo (gratuito), por exemplo `talkscape-ensaio`.
+   2. Ative o Realtime Database e o Email/Senha nele.
+   3. Rode **todo** o bloco B lá, cronometrando:
+      - use `-P talkscape-ensaio`;
+      - o app de ensaio é gerado com `VITE_FIREBASE_CONFIG='<config web do ensaio>' npm run build`;
+      - o script de login é chamado com `FIREBASE_API_KEY=<chave web do ensaio>`.
+   4. Ensaie também a recuperação (§6).
+   5. No fim, apague o projeto de ensaio: ele terá recebido uma cópia dos dados.
+2. **Acesso ao projeto:** em *Configurações do projeto → Usuários e permissões*, deixe só você. Quem tem papel de Proprietário ou Editor consegue gravar `/roles` pelo Console. Ative a verificação em duas etapas na sua conta Google.
+3. **Uma aluna-canário real (recomendado):** no app atual, crie pelo painel a aluna `canario.teste` com uma senha que você saiba. Ela será migrada como uma aluna de verdade. Use-a no teste do passo B10 e apague-a depois.
+
+### B. Janela de manutenção (cerca de 40 minutos; o app fica indisponível)
+1. **Modo manutenção (trava tudo):**
+   ```bash
+   firebase deploy --only hosting,database --config firebase.maintenance.json -P talkscape-by-renata
+   ```
+   - O site passa a mostrar "Estamos em manutenção", inclusive em celulares com o app instalado (`maintenance/sw.js` remove a cópia antiga).
+   - O banco **nega tudo a todos** (`database.rules.lockdown.json`). Só você, pelo Console ou pelo CLI, alcança os dados.
+2. **Backup:**
+   ```bash
+   firebase database:get / -o ~/talkscape-backup/backup-AAAA-MM-DD.json -P talkscape-by-renata
+   ```
+   Faça também *Realtime Database → ⋮ → Export JSON* como segunda cópia. Confira que o arquivo abre e tem as alunas:
+   ```bash
+   node -e "const d=require(process.argv[1]).talkscape_v1;console.log(Object.keys(d.students||{}).length,'particulares',Object.keys(d.courseStudents||{}).length,'curso')" ~/talkscape-backup/backup-AAAA-MM-DD.json
+   ```
+3. `npm run migrate:prepare -- ~/talkscape-backup/backup-AAAA-MM-DD.json`. Leia `migration-output/report.md`. **Se houver bloqueio ou algo em "Precisa de atenção" que impeça alguém de entrar, pare aqui** (§6, R1).
+4. **Authentication:**
+   1. *Sign-in method* → **Email/Password** ativado (sem "link por email").
+   2. *Settings* → Email enumeration protection ativada; política de senha **sem** exigência no login.
+   3. *Templates* → idioma Português (Brasil).
+   4. *Users* → *Add user* com o **seu** email (que nenhuma aluna use). **Anote o UID.**
+5. **Canários:**
+   ```bash
+   firebase auth:import migration-output/canary.json --hash-algo=SHA256 --rounds=1 -P talkscape-by-renata
+   npm run migrate:verify-login -- --file migration-output/canary-logins.json
+   ```
+   Os 4 precisam responder OK. Depois apague as 4 contas `migration-canary-*` em *Users*.
+6. **Contas das alunas** (este passo pode ser repetido; veja §7):
+   ```bash
+   firebase auth:export migration-output/auth-before.json --format=json -P talkscape-by-renata
+   npm run migrate:auth-plan -- migration-output/auth-before.json migration-output/auth-import.json
+   firebase auth:import migration-output/to-import.json --hash-algo=SHA256 --rounds=1 -P talkscape-by-renata
+   ```
+   Se `auth-plan` mostrar **CONFLITOS**, ele não gera nada: resolva o que ele indicar e repita.
+7. **Dados** (gravação única e atômica do nó; repetir não duplica nada):
+   ```bash
+   firebase database:set /talkscape_v1 migration-output/talkscape_v1.json -P talkscape-by-renata
+   firebase database:set /roles/<SEU_UID> --data '"teacher"' -P talkscape-by-renata
+   ```
+8. **Verificação** (só leitura):
+   ```bash
+   firebase database:get / -o migration-output/after.json -P talkscape-by-renata
+   firebase auth:export migration-output/auth-after.json --format=json -P talkscape-by-renata
+   npm run migrate:auth-plan -- migration-output/auth-after.json migration-output/auth-import.json
+   npm run migrate:check-db -- migration-output/after.json migration-output/talkscape_v1.json --teacher-uid <SEU_UID> --auth migration-output/auth-after.json
+   ```
+   O resultado precisa ser "Importação completa" e "Tudo certo". Isso confirma:
+   - `/roles` tem **só** o seu UID;
+   - não sobrou nenhuma senha no banco;
+   - os dados batem com o arquivo preparado;
+   - toda aluna tem conta;
+   - não sobrou nenhum canário.
+9. **Regras definitivas:** `firebase deploy --only database -P talkscape-by-renata`. O site continua em manutenção.
+10. **Teste antes de reabrir**, rodando o app novo **no seu computador** contra a produção (`npm run build && npm run preview`). Entre como professora e como `canario.teste`, e marque uma tarefa. Se algo falhar, vá para §6, R2.
+11. **Reabrir:** `firebase deploy --only hosting -P talkscape-by-renata`.
+12. **Limpeza:**
+    - apague `migration-output/` e a aluna `canario.teste` (perfil e conta);
+    - guarde só o backup do passo 2, criptografado.
+
+### C. Depois
+- *Authentication → Settings → Authorized domains*: inclua o domínio próprio, se houver.
+- Google Cloud Console → *APIs & Services → Credentials*: restrinja a chave web aos domínios do TalkScape.
 - Avise as alunas listadas em "Alunas que passam a entrar com o email".
+- Faça um backup periódico (`firebase database:get /`), já que os backups automáticos do Realtime Database exigem o plano Blaze.
 
-### Voltar atrás (se algo der errado)
-1. *Realtime Database* → raiz → ⋮ → **Import JSON** → o backup do passo 7.
-2. Regras antigas: `git show 258ac60:database.rules.json > /tmp/old-rules.json`, coloque esse arquivo no lugar de `database.rules.json` **só para o deploy**, e rode `firebase deploy --only database`.
-3. App antigo: Console → *Hosting* → *Release history* → **Rollback** para a versão anterior.
+## 6. Recuperação (sem nunca reabrir o banco)
 
-## 4. Desenvolvimento e testes locais (sem tocar em produção)
-- `npm run emulators` sobe o Auth e o Database localmente. Em outro terminal: `node tests/emulator/seed.mjs` carrega dados **fictícios** (`tests/fixtures/legacy-export.json`, passado pela migração), e `VITE_USE_EMULATORS=true npm run dev` roda o app contra os emuladores.
-  - Contas de teste: `ana@example.com` / `senhaAna1`, usuário `bia` / `legacyBia`, `teacher@example.com` / `professora1` e outras (veja `tests/emulator/seed.mjs`).
-- `npm run test:rules` roda os testes das regras de segurança (sobe e derruba os emuladores sozinho).
-- `tests/emulator/app.e2e.cjs` é o teste de ponta a ponta do app com Playwright (instruções no topo do arquivo).
-- Limitação: o emulador de Auth não verifica hashes SHA-256 importados. Por isso a importação real é validada com o canário (passo 4).
+**Princípio:** as regras antigas (abertas) e o app antigo **nunca** voltam. O app antigo só funciona com o banco aberto, então ele não é uma opção de recuperação, nem pelo *Rollback* do Hosting para versões anteriores à migração.
+
+O estado seguro de recuperação é sempre o **modo manutenção** do passo B1:
+- site fora do ar;
+- banco negando tudo a todos;
+- dados intactos e alcançáveis só por você.
+
+Ficar nesse estado pelo tempo que for preciso, mesmo dias, é preferível a expor os dados.
+
+| Situação | O que fazer | Perda de dados |
+|---|---|---|
+| **R1.** Falha antes do passo B7 (canário, conflitos, relatório) | Os dados ainda estão no formato antigo, intactos e travados. Corrija a causa e recomece do passo B3, ou deixe em manutenção e remarque a janela. Contas já importadas no Authentication não dão acesso a nada sozinhas; o `auth-plan` não as duplica na próxima tentativa. | Nenhuma |
+| **R2.** Falha nos passos B7–B10 (dados errados, teste falhou) | Continue em manutenção (o passo B1 já travou o banco; se você já fez o B9, refaça o B1). Para repetir a importação, rode `firebase database:set /talkscape_v1 …` de novo. Para voltar ao estado de antes da janela: `firebase database:set / ~/talkscape-backup/backup-AAAA-MM-DD.json`, que apaga também `/roles`. Depois, R1. | Nenhuma (o app esteve fechado) |
+| **R3.** Problema de segurança depois de reabrir | **Imediatamente:** passo B1 (um comando, cerca de 1 minuto). Investigue com o banco travado. Para reabrir: passos B9 e B11. | Nenhuma; só indisponibilidade |
+| **R4.** Defeito no app (não de segurança) depois de reabrir | *Hosting → Release history → Rollback*, **somente para uma versão posterior à migração** (ou para a página de manutenção). Ou publique uma correção. | Nenhuma |
+| **R5.** Dados danificados depois de reabrir | Passo B1. Depois restaure só o caminho afetado a partir do backup mais recente: `firebase database:set /talkscape_v1/users/<id> trecho.json`. | O que mudou naquele caminho desde o backup |
+| **R6.** Uma aluna não consegue entrar | Caso individual, sem rollback: confira a conta em *Users*; ela usa "Esqueci minha senha", ou a professora recria. | Nenhuma |
+
+Tudo o que muda a produção é feito por você, com o seu login do Firebase CLI. Nenhuma senha ou chave privada fica no repositório.
+
+## 7. Repetir a migração com segurança (idempotência)
+- **`prepare.mjs`** só lê o export e grava arquivos locais. Com o mesmo export, gera sempre os mesmos arquivos. Ele também recusa um export que já está no formato novo.
+- **Contas (`auth:import`):** nunca reimporte o arquivo inteiro.
+  - O Firebase não confere duplicidade de email de forma confiável.
+  - Reimportar um uid existente pode sobrescrever uma senha que a aluna já trocou.
+
+  Por isso o passo B6 sempre faz `auth:export`, depois `auth-plan`, e importa **só o que falta**. Se a importação parar no meio, repita o passo B6: as contas já importadas são puladas. Quando terminar, `auth-plan` responde "Importação completa".
+- **Dados (`database:set /talkscape_v1`):** é uma única gravação atômica. Ou grava o nó inteiro, ou nada muda. Repetir grava o mesmo conteúdo.
+- **Papel (`database:set /roles/<UID>`):** repetir grava o mesmo valor. `check-db` confirma que não existe nenhum outro papel.
+
+## 8. Desenvolvimento e testes locais (sem tocar em produção)
+- `npm run test:migration`: testes offline dos scripts de migração (conversão de hashes, canários, duplicados, `auth-plan`, `check-db`, pastas proibidas).
+- `npm run test:rules`: testes das regras e das regras de bloqueio, nos emuladores (sobem e descem sozinhos).
+- `npm run emulators` sobe o Auth e o Database localmente. Em outro terminal:
+  - `node tests/emulator/seed.mjs` carrega dados **fictícios**;
+  - `VITE_USE_EMULATORS=true npm run dev` roda o app contra os emuladores.
+- `tests/emulator/app.e2e.cjs`: teste de ponta a ponta do app com Playwright.
+- `tests/emulator/maintenance.e2e.cjs`: confirma que o app instalado passa para a página de manutenção e volta ao normal.
+- Contas de teste: `ana@example.com` / `senhaAna1`, usuário `bia` / `legacyBia`, `teacher@example.com` / `professora1` (veja `tests/emulator/seed.mjs`).
+- Limitação: o emulador de Auth não verifica hashes SHA-256 importados. Por isso a importação real é validada pelos canários, primeiro no projeto de ensaio e depois na produção (passo B5).

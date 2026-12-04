@@ -8,10 +8,13 @@
     "build": "vite build",
     "preview": "vite preview",
     "icons": "node scripts/generate-icons.mjs",
-    "test:rules": "firebase emulators:exec --only auth,database --project talkscape-by-renata \"node --test tests/emulator/rules.test.mjs\"",
+    "test:rules": "firebase emulators:exec --only auth,database --project talkscape-by-renata \"node --test --test-concurrency=1 tests/emulator/rules.test.mjs tests/emulator/lockdown.test.mjs\"",
     "emulators": "firebase emulators:start --only auth,database --project talkscape-by-renata",
     "migrate:prepare": "node scripts/migration/prepare.mjs",
-    "migrate:verify-login": "node scripts/migration/verify-login.mjs"
+    "migrate:verify-login": "node scripts/migration/verify-login.mjs",
+    "test:migration": "node --test tests/migration/*.test.mjs",
+    "migrate:auth-plan": "node scripts/migration/auth-plan.mjs",
+    "migrate:check-db": "node scripts/migration/check-db.mjs"
   },
   "dependencies": {
     "firebase": "^10.12.2",

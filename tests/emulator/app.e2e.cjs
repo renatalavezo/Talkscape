@@ -163,6 +163,23 @@ const check = async (name, fn) => {
     await s2.ctx.close()
   })
 
+  await check('public registration refuses a username address (@alunos...) before creating anything', async () => {
+    const { ctx, page } = await fresh()
+    await page.goto(URL)
+    await page.getByRole('button', { name: 'Quero me inscrever →' }).click()
+    await page.getByPlaceholder('Seu nome completo').fill('Intrusa')
+    await page.getByPlaceholder('seuemail@email.com').fill('novata@alunos.talkscape-by-renata.firebaseapp.com')
+    await page.getByPlaceholder('••••••••').fill('senhaIntrusa1')
+    await page.getByRole('button', { name: 'Criar conta →' }).click()
+    await page.getByText('Esse email não parece válido.').waitFor({ timeout: 10000 })
+    const r = await fetch('http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=fake', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'novata@alunos.talkscape-by-renata.firebaseapp.com', password: 'senhaIntrusa1' }),
+    }).then(r => r.json())
+    assert.ok(!r.localId, 'an Auth account was created anyway')
+    await ctx.close()
+  })
+
   await check('session persists on the device; logout really signs out', async () => {
     const { ctx, page } = await fresh()
     await studentLogin(page, ACCOUNTS.ana.email, ACCOUNTS.ana.password)

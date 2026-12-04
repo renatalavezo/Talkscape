@@ -1,0 +1,14 @@
+{
+  // TalkScape — EMERGENCY LOCKDOWN rules (docs/SECURITY.md, "Recuperação").
+  // Nobody can read or write anything from an app or browser: not learners,
+  // not the teacher. Only the Firebase Console and the Firebase CLI of a
+  // project owner (which bypass rules) can still reach the data, to restore it.
+  // Deploy:  firebase deploy --only database --config firebase.maintenance.json
+  // Undo:    firebase deploy --only database          (back to database.rules.json)
+  // This replaces the old idea of "restoring the old open rules": the database
+  // is never reopened to the public, even if that means the app stays offline.
+  "rules": {
+    ".read": false,
+    ".write": false
+  }
+}

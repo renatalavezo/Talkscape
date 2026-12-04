@@ -116,3 +116,33 @@ test('the teacher reads everything and manages learners, but cannot grant roles'
   assert.equal(await as('caio', 'GET', 'talkscape_v1/content'), OK)
   assert.equal((await dbAdmin('GET', `talkscape_v1/users/${A}/lv_${A}`)), 'B2')
 })
+
+test('a learner cannot plant data under another learner\'s key, even inside her own folder', async () => {
+  // Before the fix these returned 200: the teacher's merged view would have shown them as Dora's.
+  assert.equal(await as('ana', 'PUT', `talkscape_v1/users/${A}/hw_${D}`, [{ t: 'forged' }]), DENIED)
+  assert.equal(await as('ana', 'PUT', `talkscape_v1/users/${A}/jsd_${D}`, { x: true }), DENIED)
+  assert.equal(await as('ana', 'PUT', `talkscape_v1/users/${A}/actScore_${D}_ge1`, 100), DENIED)
+  assert.equal(await as('ana', 'PUT', `talkscape_v1/users/${A}/jsd_${A}_extra`, {}), DENIED, 'only the exact key')
+  assert.equal(await as('ana', 'PUT', `talkscape_v1/users/${A}/actScore_${A}_ge1`, 100), OK, 'own score still works')
+  assert.equal(await as('ana', 'PUT', `talkscape_v1/users/${A}/hab_${A}`, { d: 1 }), OK, 'own habits still work')
+})
+
+test('nobody can self-register with a username address (@alunos...)', async () => {
+  const s = await signUp('novato@alunos.talkscape-by-renata.firebaseapp.com', 'qualquer1')
+  const p = { id: s.localId, name: 'Novato', username: 'novato', email: s.email, active: false }
+  assert.equal(await as(s.idToken, 'PUT', `talkscape_v1/students/${s.localId}`, p), DENIED)
+  assert.equal(await as(s.idToken, 'PUT', `talkscape_v1/courseStudents/${s.localId}`, p), DENIED)
+  assert.equal(await as(s.idToken, 'GET', 'talkscape_v1/content'), DENIED)
+})
+
+test('roles cannot be written by any client, by any route', async () => {
+  for (const who of ['ana', 'dora', 'caio', 'teacher']) {
+    const me = ACCOUNTS[who].uid
+    assert.equal(await as(who, 'PUT', `roles/${me}`, 'admin'), DENIED, `${who}: PUT own role`)
+    assert.equal(await as(who, 'DELETE', `roles/${ACCOUNTS.teacher.uid}`), DENIED, `${who}: delete teacher role`)
+    assert.equal(await as(who, 'PATCH', '', { [`roles/${me}`]: 'admin' }), DENIED, `${who}: multi-path update at root`)
+    assert.equal(await as(who, 'PUT', 'roles', { [me]: 'admin' }), DENIED, `${who}: replace roles node`)
+    assert.equal(await as(who, 'GET', 'roles'), DENIED, `${who}: list roles`)
+  }
+  assert.deepEqual(await dbAdmin('GET', 'roles'), { [ACCOUNTS.teacher.uid]: 'teacher' }, 'roles unchanged')
+})

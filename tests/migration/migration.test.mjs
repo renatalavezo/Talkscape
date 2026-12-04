@@ -1,0 +1,164 @@
+// Offline tests of the migration scripts (no Firebase, no network).
+// Run: npm run test:migration
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { flatten } from '../../src/data/paths.js'
+
+const FIXTURE = 'tests/fixtures/legacy-export.json'
+const tmp = () => mkdtempSync(join(tmpdir(), 'ts-mig-test-'))
+const run = (script, ...args) => spawnSync('node', [`scripts/migration/${script}`, ...args], { encoding: 'utf8' })
+const prepare = (input = FIXTURE, out = tmp()) => ({ out, r: run('prepare.mjs', input, out) })
+const read = (dir, f) => JSON.parse(readFileSync(join(dir, f), 'utf8'))
+// What Firebase does at sign-in with --hash-algo=SHA256 --rounds=1: SHA-256 of the typed password.
+const firebaseAccepts = (user, typed) => createHash('sha256').update(typed.trim(), 'utf8').digest('base64') === user.passwordHash
+const withExport = mutate => {
+  const data = JSON.parse(readFileSync(FIXTURE, 'utf8')); mutate(data.talkscape_v1)
+  const f = join(tmp(), 'export.json'); writeFileSync(f, JSON.stringify(data)); return f
+}
+
+test('old SHA-256 hex hashes are re-encoded byte-for-byte, and the old passwords still match', () => {
+  const { out, r } = prepare(); assert.equal(r.status, 0, r.stderr)
+  const users = Object.fromEntries(read(out, 'auth-import.json').users.map(u => [u.localId, u]))
+  const src = JSON.parse(readFileSync(FIXTURE, 'utf8')).talkscape_v1
+  const ana = users.st_1700000000000_ab12
+  assert.equal(Buffer.from(ana.passwordHash, 'base64').toString('hex'), src.students[0].password, 'same bytes')
+  assert.ok(firebaseAccepts(ana, 'senhaAna1'))
+  assert.ok(firebaseAccepts(ana, '  senhaAna1 '), 'old app trimmed; new app trims too')
+  assert.ok(!firebaseAccepts(ana, 'senhaana1'))
+})
+
+test('legacy plain-text passwords are hashed exactly as the old login compared them', () => {
+  const { out } = prepare()
+  const bia = read(out, 'auth-import.json').users.find(u => u.localId === '1700000000001')
+  assert.ok(firebaseAccepts(bia, 'legacyBia'))
+  assert.equal(bia.email, 'bia@alunos.talkscape-by-renata.firebaseapp.com', 'username-only → synthetic login address')
+})
+
+test('a changed password (pwd_<id>) wins over the original one, like in the old app', () => {
+  const { out } = prepare()
+  const dora = read(out, 'auth-import.json').users.find(u => u.localId === 'cs_1700000000003')
+  assert.ok(firebaseAccepts(dora, 'senhaNovaDora1'))
+})
+
+test('canaries go through the same conversion and cover every case the old app allowed', () => {
+  const { out } = prepare()
+  const auth = read(out, 'canary.json').users, logins = read(out, 'canary-logins.json')
+  assert.equal(auth.length, 4)
+  assert.ok(logins.some(l => l.password.trim().length < 6), 'short password case')
+  assert.ok(logins.some(l => /[^\x00-\x7f]/.test(l.password)), 'non-ASCII case')
+  logins.forEach((l, i) => assert.ok(firebaseAccepts(auth[i], l.password), l.what))
+  assert.ok(auth.every(u => u.localId.startsWith('migration-canary-')))
+})
+
+test('no password, hash or shared password reaches the new database tree', () => {
+  const { out } = prepare()
+  const text = readFileSync(join(out, 'talkscape_v1.json'), 'utf8')
+  for (const bad of ['"password"', 'teacherPass', 'old-shared-teacher-password', '"pwd_', 'legacyBia', '41cda16598c1']) assert.ok(!text.includes(bad), bad)
+})
+
+test('duplicate logins block the migration and nothing importable is written', () => {
+  const f = withExport(n => { n.courseStudents[0].email = 'ana@example.com' })
+  const { out, r } = prepare(f)
+  assert.equal(r.status, 1)
+  assert.ok(!existsSync(join(out, 'auth-import.json')) && !existsSync(join(out, 'talkscape_v1.json')))
+  assert.match(readFileSync(join(out, 'report.md'), 'utf8'), /repetido `ana@example.com`/)
+})
+
+test('usernames that could not sign in are reported', () => {
+  const f = withExport(n => { n.students[1].username = 'bia@casa' })
+  const { out } = prepare(f)
+  assert.match(readFileSync(join(out, 'report.md'), 'utf8'), /contém "@"/)
+})
+
+test('an already-migrated export is refused; output never goes where Git or Hosting would pick it up', () => {
+  const migrated = join(tmp(), 'm.json'); writeFileSync(migrated, JSON.stringify({ talkscape_v1: { users: {} } }))
+  assert.equal(run('prepare.mjs', migrated, tmp()).status, 1)
+  for (const bad of ['public/mig-test', 'dist/mig-test', 'scripts/mig-test']) {
+    const r = run('prepare.mjs', FIXTURE, bad)
+    assert.equal(r.status, 1, bad); assert.match(r.stderr, /Recusado/)
+    assert.ok(!existsSync(bad), `${bad} must not be created`); rmSync(bad, { recursive: true, force: true })
+  }
+})
+
+test('prepare is deterministic: same export, same import files', () => {
+  const a = prepare().out, b = prepare().out
+  for (const f of ['auth-import.json', 'talkscape_v1.json']) assert.equal(readFileSync(join(a, f), 'utf8'), readFileSync(join(b, f), 'utf8'), f)
+})
+
+// ---- auth-plan: safe re-runs ----
+const plan = (existing) => {
+  const { out } = prepare()
+  const ex = join(out, 'existing.json'); writeFileSync(ex, JSON.stringify({ users: existing }))
+  const r = run('auth-plan.mjs', ex, join(out, 'auth-import.json'))
+  const todo = existsSync(join(out, 'to-import.json')) ? read(out, 'to-import.json').users : null
+  return { r, todo, all: read(out, 'auth-import.json').users }
+}
+const teacher = { localId: 'renata-uid', email: 'renata@example.com' }
+
+test('auth-plan: fresh project → import everything', () => {
+  const { r, todo, all } = plan([teacher])
+  assert.equal(r.status, 0); assert.equal(todo.length, all.length)
+})
+
+test('auth-plan: interrupted import → only the missing accounts, never re-importing existing ones', () => {
+  const { all } = plan([])
+  const half = all.slice(0, 2).map(u => ({ localId: u.localId, email: u.email }))
+  const { r, todo } = plan([teacher, ...half])
+  assert.equal(r.status, 0)
+  assert.deepEqual(todo.map(u => u.localId).sort(), all.slice(2).map(u => u.localId).sort())
+  const done = plan([teacher, ...all.map(u => ({ localId: u.localId, email: u.email }))])
+  assert.equal(done.todo.length, 0); assert.match(done.r.stdout, /Importação completa/)
+})
+
+test('auth-plan: an email already owned by another account blocks everything (squatting, teacher email)', () => {
+  const squat = plan([teacher, { localId: 'stranger', email: 'bia@alunos.talkscape-by-renata.firebaseapp.com' }])
+  assert.equal(squat.r.status, 1); assert.equal(squat.todo, null); assert.match(squat.r.stdout, /já pertence a outra conta/)
+  const t = plan([{ localId: 'renata-uid', email: 'dora@example.com' }])
+  assert.equal(t.r.status, 1)
+  const uid = plan([{ localId: 'st_1700000000000_ab12', email: 'other@example.com' }])
+  assert.equal(uid.r.status, 1); assert.match(uid.r.stdout, /OUTRO email/)
+})
+
+test('auth-plan: leftover canaries are flagged', () => {
+  const { r } = plan([teacher, { localId: 'migration-canary-1', email: 'migration-canary-1@alunos.talkscape-by-renata.firebaseapp.com' }])
+  assert.equal(r.status, 0); assert.match(r.stdout, /canário/)
+})
+
+// ---- check-db: post-import verification ----
+const checkDb = (mutate, extra = []) => {
+  const { out } = prepare()
+  const tree = read(out, 'talkscape_v1.json')
+  const dump = { talkscape_v1: JSON.parse(JSON.stringify(tree)), roles: { 'renata-uid': 'teacher' } }
+  mutate?.(dump)
+  writeFileSync(join(out, 'after.json'), JSON.stringify(dump))
+  return run('check-db.mjs', join(out, 'after.json'), join(out, 'talkscape_v1.json'), '--teacher-uid', 'renata-uid', ...extra)
+}
+test('check-db: a faithful import passes (RTDB dropping empty values is fine)', () => {
+  const r = checkDb(d => {
+    d.talkscape_v1.emptyNode = {} // RTDB never stores empty nodes
+    const hw = Object.entries(d.talkscape_v1.users).find(([, k]) => Object.keys(k).some(x => x.startsWith('hw_')))
+    if (hw) { const key = Object.keys(hw[1]).find(x => x.startsWith('hw_')); hw[1][key] = { ...hw[1][key] } } // array exported as {0:…}
+  })
+  assert.equal(r.status, 0, r.stdout)
+})
+test('check-db: a second role, a leftover password or a partial import fails', () => {
+  assert.equal(checkDb(d => { d.roles.someone = 'teacher' }).status, 1)
+  assert.equal(checkDb(d => { d.roles = { 'renata-uid': 'admin' } }).status, 1)
+  assert.equal(checkDb(d => { d.talkscape_v1.students['1700000000001'].password = 'x' }).status, 1)
+  assert.equal(checkDb(d => { delete d.talkscape_v1.users }).status, 1)
+  assert.equal(checkDb(d => { d.old_backup = {} ; d.old_backup.k = 1 }).status, 1)
+})
+
+// ---- the merged teacher view ignores keys planted in the wrong folder ----
+test('flatten: a key named after another learner is ignored when it sits in someone else\'s folder', () => {
+  const f = flatten({ students: { a1: { id: 'a1' } }, courseStudents: { d22: { id: 'd22' } },
+    users: { a1: { jsd_a1: 1, hw_d22: ['forged'] }, d22: { hw_d22: ['real'] } } })
+  assert.deepEqual(f.hw_d22, ['real']); assert.equal(f.jsd_a1, 1)
+  const g = flatten({ users: { a1: { hw_d22: ['forged'] } }, courseStudents: { d22: { id: 'd22' } } })
+  assert.equal(g.hw_d22, undefined)
+})

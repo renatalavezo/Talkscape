@@ -4,3 +4,11 @@ dist
 .env.local
 migration-output
 *-debug.log
+# Migration and backups: password hashes and learners' personal data. Never commit.
+/backups/
+/export*.json
+/backup*.json
+/after*.json
+auth-export*.json
+to-import.json
+canary-logins.json

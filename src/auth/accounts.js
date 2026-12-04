@@ -10,7 +10,7 @@ import { getDatabase, ref, get, set } from 'firebase/database'
 import { app, auth, firebaseConfig, connectEmulators } from '../firebase'
 import { ROOT } from '../data/paths'
 
-import { loginIdToEmail } from './loginId'
+import { loginIdToEmail, isUsernameEmail } from './loginId'
 export { usernameToEmail, isUsernameEmail, loginIdToEmail, USERNAME_EMAIL_DOMAIN } from './loginId'
 
 // Passwords were always trimmed before hashing (legacy utils.checkPassword);
@@ -44,6 +44,9 @@ export async function resolveSession(user) {
 // With `selfProfile`, the new user also writes their own inactive profile
 // (public registration). Returns the new uid (= the learner's id).
 export async function createLearnerAccount({ email, password, list, selfProfile }) {
+  // Username addresses are reserved for logins the teacher creates; the rules
+  // refuse a self-registered profile with one, so refuse before creating anything.
+  if (selfProfile && isUsernameEmail(String(email).trim().toLowerCase())) throw Object.assign(new Error('reserved email'), { code: 'auth/invalid-email' })
   const secondary = initializeApp(firebaseConfig, `account-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`)
   connectEmulators(secondary)
   const a2 = getAuth(secondary)

@@ -14,7 +14,7 @@ npm run icons      # regenerate public/icons/* from scripts/icon-art.mjs
 
 Deploy: `firebase deploy --only hosting` (project `talkscape-by-renata`).
 
-> ⚠️ **Do not deploy this version on its own.** It requires Firebase Authentication accounts and the migrated data layout. Follow the cutover in `docs/SECURITY.md` §3, which deploys the rules, migrates the data and then deploys hosting, in that order.
+> ⚠️ **Do not deploy this version on its own.** It requires Firebase Authentication accounts and the migrated data layout. Follow the cutover in `docs/SECURITY.md` §5. It starts with a rehearsal in a separate Firebase project; recovery (§6) never reopens the database.
 
 ## Configuration
 There are **no secret environment variables**. Do not put passwords or keys in `VITE_*` variables: Vite copies them in plain text into the public JavaScript.
@@ -22,9 +22,11 @@ Access control is enforced by Firebase Authentication and `database.rules.json`.
 
 ## Tests
 ```bash
-npm run test:rules   # Security Rules tests in the Firebase emulators (needs firebase-tools + Java)
-npm run emulators    # local Auth + Database emulators; then: node tests/emulator/seed.mjs
+npm run test:migration  # offline tests of the migration scripts (hash conversion, canaries, re-runs)
+npm run test:rules      # Security Rules + lockdown rules in the Firebase emulators (needs firebase-tools + Java)
+npm run emulators       # local Auth + Database emulators; then: node tests/emulator/seed.mjs
 ```
+End-to-end (Playwright): `tests/emulator/app.e2e.cjs` (app against the emulators) and `tests/emulator/maintenance.e2e.cjs` (maintenance switch). Instructions are at the top of each file.
 
 ## Docs
 - `docs/AUDIT.md`: architecture, data model, security findings, migration plan.

@@ -30,7 +30,8 @@
           // A learner reads only their own profile.
           ".read": "auth != null && auth.uid === $id",
           // Self-registration: create your own profile once, inactive, with your own email.
-          ".write": "auth != null && auth.uid === $id && !data.exists() && newData.child('id').val() === $id && newData.child('active').val() === false && newData.child('email').val() === auth.token.email",
+          // Never with a username address (@alunos...): those logins are created only by the teacher.
+          ".write": "auth != null && auth.uid === $id && !data.exists() && newData.child('id').val() === $id && newData.child('active').val() === false && newData.child('email').val() === auth.token.email && !auth.token.email.endsWith('@alunos.talkscape-by-renata.firebaseapp.com')",
           "$field": {
             // Learners may only set basic fields; never journeys, levels or access.
             ".validate": "(root.child('roles/' + auth.uid).val() === 'teacher' || root.child('roles/' + auth.uid).val() === 'admin') || $field.matches(/^(id|name|email|phone|username|avatar|active|createdAt)$/)"
@@ -41,7 +42,7 @@
       "courseStudents": {
         "$id": {
           ".read": "auth != null && auth.uid === $id",
-          ".write": "auth != null && auth.uid === $id && !data.exists() && newData.child('id').val() === $id && newData.child('active').val() === false && newData.child('email').val() === auth.token.email",
+          ".write": "auth != null && auth.uid === $id && !data.exists() && newData.child('id').val() === $id && newData.child('active').val() === false && newData.child('email').val() === auth.token.email && !auth.token.email.endsWith('@alunos.talkscape-by-renata.firebaseapp.com')",
           "$field": {
             ".validate": "(root.child('roles/' + auth.uid).val() === 'teacher' || root.child('roles/' + auth.uid).val() === 'admin') || $field.matches(/^(id|name|email|avatar|active|createdAt)$/)"
           }
@@ -53,8 +54,10 @@
           // Learners read all of their own learning data.
           ".read": "auth != null && auth.uid === $id",
           "$key": {
-            // ...and write only their own progress/choices, and only while their access is active.
-            ".write": "auth != null && auth.uid === $id && $key.matches(/^(jsd|cjsd|hab|chab|resv|actScore|avatar|seenTour|seenWelcome|cq|hw|sd)_/) && ((root.child('talkscape_v1/students/' + $id).exists() && root.child('talkscape_v1/students/' + $id + '/active').val() !== false) || root.child('talkscape_v1/courseStudents/' + $id + '/active').val() === true)"
+            // ...and write only their own progress/choices, under their OWN id (never a key
+            // named after another learner), and only while their access is active.
+            // Same list as LEARNER_WRITABLE in src/data/paths.js.
+            ".write": "auth != null && auth.uid === $id && ($key === 'jsd_' + $id || $key === 'cjsd_' + $id || $key === 'hab_' + $id || $key === 'chab_' + $id || $key === 'resv_' + $id || $key === 'avatar_' + $id || $key === 'seenTour_' + $id || $key === 'seenWelcome_' + $id || $key === 'cq_' + $id || $key === 'hw_' + $id || $key === 'sd_' + $id || $key.beginsWith('actScore_' + $id + '_')) && ((root.child('talkscape_v1/students/' + $id).exists() && root.child('talkscape_v1/students/' + $id + '/active').val() !== false) || root.child('talkscape_v1/courseStudents/' + $id + '/active').val() === true)"
           }
         }
       },

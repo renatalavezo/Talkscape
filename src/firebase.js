@@ -6,7 +6,7 @@ import { ROOT } from './data/paths'
 // Firebase web config. These values identify the project; they are NOT
 // secrets (every Firebase web app ships them). Access control is enforced by
 // Firebase Authentication + database.rules.json on Google's servers.
-export const firebaseConfig = {
+const PRODUCTION_CONFIG = {
   apiKey:            'AIzaSyB95bx2d_rf6IRxGP3XM3byz-tTGDJ3xWE',
   authDomain:        'talkscape-by-renata.firebaseapp.com',
   databaseURL:       'https://talkscape-by-renata-default-rtdb.firebaseio.com',
@@ -15,6 +15,12 @@ export const firebaseConfig = {
   messagingSenderId: '1085953776570',
   appId:             '1:1085953776570:web:62e52e73a7ed7e02931b83',
 }
+
+// A rehearsal ("staging") build can point at a separate Firebase project:
+//   VITE_FIREBASE_CONFIG='{"apiKey":"...","authDomain":"...",...}' npm run build
+// It is that project's public web config (not a secret). Unset = production.
+const override = import.meta.env.VITE_FIREBASE_CONFIG
+export const firebaseConfig = override ? JSON.parse(override) : PRODUCTION_CONFIG
 
 // Local development/testing against the Firebase Emulator Suite
 // (VITE_USE_EMULATORS=true npm run dev). Never set in production builds.
