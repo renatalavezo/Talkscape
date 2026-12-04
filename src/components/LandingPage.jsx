@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useIsMobile } from '../hooks/useIsMobile'
 import Logo from './Logo'
 import Icon from './Icon'
-import { dbLoad, dbSave } from '../firebase'
+import { dbLoadStrict, dbSave } from '../firebase'
 import { hashPassword } from '../utils'
 import { AVATARS } from '../constants/avatars'
 import { JOURNEYS } from '../constants/journeys'
@@ -260,7 +260,7 @@ export default function LandingPage({ onStudent, onCourse, onTeacher }) {
     if (senha.trim().length < 6) { setErr('A senha deve ter pelo menos 6 caracteres.'); return }
     setLoading(true); setErr('')
     try {
-      const fresh = await dbLoad()
+      const fresh = await dbLoadStrict() // never treat a failed read as an empty database
       const em = email.trim().toLowerCase()
       const hashed = await hashPassword(senha.trim())
       const avatar = AVATARS[Math.floor(Math.random() * AVATARS.length)]

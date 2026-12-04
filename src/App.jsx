@@ -1,6 +1,6 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, lazy, Suspense } from 'react'
 import { onValue } from 'firebase/database'
-import { rtdb, dbLoad, dbSave } from './firebase'
+import { getRoot, dbLoad, dbSave } from './firebase'
 import { TR } from './constants/translations'
 import { B } from './constants/colors'
 import { ir } from './constants/styles'
@@ -8,12 +8,17 @@ import { TEACHER_PASS, checkPassword, studentDbSlice, safeStudents } from './uti
 import Logo from './components/Logo'
 import TeacherPass from './components/TeacherPass'
 import StudentLogin from './components/StudentLogin'
-import TeacherDash from './components/TeacherDash'
-import StudentApp from './components/StudentApp'
 import LandingPage from './components/LandingPage'
 import CourseLogin from './components/CourseLogin'
-import CourseApp from './components/CourseApp'
 import Register from './components/Register'
+import PwaLayer from './pwa/PwaLayer'
+import { useOnlineStatus } from './pwa/useOnlineStatus'
+
+// The learning areas carry the full curriculum (journeys + activities, ~1 MB),
+// so they are split out and only downloaded once someone signs in.
+const TeacherDash = lazy(() => import('./components/TeacherDash'))
+const StudentApp  = lazy(() => import('./components/StudentApp'))
+const CourseApp   = lazy(() => import('./components/CourseApp'))
 
 export default function App() {
   const [db, setDb]             = useState({})
@@ -32,6 +37,14 @@ export default function App() {
   const [ready, setReady]       = useState(false)
   const [connErr, setConnErr]   = useState(false)
   const [loggingIn, setLoggingIn] = useState(false)
+  const online = useOnlineStatus()
+  // The public landing page does not need the database. We only open the
+  // realtime subscription once the visitor moves on to a login/learning view,
+  // so anonymous visitors don't download platform data and the landing page
+  // renders instantly (and offline).
+  const needsDb = view !== 'landing'
+  const [dbWanted, setDbWanted] = useState(false)
+  useEffect(() => { if (needsDb) setDbWanted(true) }, [needsDb])
 
   const saveTimer    = useRef(null)
   const isRemote     = useRef(false)
@@ -39,7 +52,8 @@ export default function App() {
   const t = TR[lang]
 
   useEffect(() => {
-    const unsub = onValue(rtdb, snap => {
+    if (!dbWanted) return
+    const unsub = onValue(getRoot(), snap => {
       const fresh = snap.exists() ? snap.val() : {}
       isRemote.current = true
       setDb(fresh)
@@ -56,7 +70,7 @@ export default function App() {
       setLoading(false)
     })
     return () => unsub()
-  }, [])
+  }, [dbWanted])
 
   useEffect(() => {
     if (!ready) return
@@ -130,12 +144,25 @@ export default function App() {
     }
   }
 
-  if (loading || (connErr && !ready)) return (
+  const backToLanding = () => { setView('landing'); setLoginErr(''); setCourseLoginErr('') }
+
+  if (needsDb && (loading || (connErr && !ready))) return (
+    <>
+    <PwaLayer lang={lang} view={view} />
     <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', background: `linear-gradient(145deg,${B.marrom},${B.laranja} 55%,${B.rosa})`, padding: 24, textAlign: 'center' }}>
       <Logo h={60} contrast />
       <div style={{ marginTop: 28, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>
-        {connErr
-          ? <p style={{ ...ir(500, 14), color: '#fff', maxWidth: 320 }}>{t.connError}</p>
+        {(connErr || !online)
+          ? <>
+              <p style={{ ...ir(500, 14), color: '#fff', maxWidth: 320 }}>
+                {!online
+                  ? (lang === 'pt' ? 'Você está sem internet. Para entrar na sua área é preciso estar conectada — tente de novo quando a conexão voltar.' : "You're offline. Signing in needs a connection — try again once you're back online.")
+                  : t.connError}
+              </p>
+              <button onClick={backToLanding} style={{ marginTop: 8, background: '#fff', color: B.marrom, border: 'none', borderRadius: 11, padding: '10px 20px', fontWeight: 700, fontSize: 14, cursor: 'pointer', fontFamily: 'inherit' }}>
+                {lang === 'pt' ? '← Voltar ao início' : '← Back to home'}
+              </button>
+            </>
           : <>
               <div style={{ width: 36, height: 36, border: '4px solid rgba(255,255,255,0.3)', borderTop: '4px solid #fff', borderRadius: '50%', animation: 'spin 0.9s linear infinite' }} />
               <p style={{ ...ir(500, 14), color: 'rgba(255,255,255,0.8)' }}>{t.loading}</p>
@@ -143,13 +170,22 @@ export default function App() {
         }
       </div>
     </div>
+    </>
   )
 
   // Slice of db with only the logged-in student's own keys — no other students' data
   const studentSlice = activeId ? studentDbSlice(db, activeId) : {}
 
+  const viewFallback = (
+    <div role="status" aria-live="polite" style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#F9F1E9' }}>
+      <div style={{ width: 32, height: 32, border: '3px solid #E3CBB0', borderTop: '3px solid #924325', borderRadius: '50%', animation: 'spin 0.9s linear infinite' }} />
+    </div>
+  )
+
   return (
     <>
+      <PwaLayer lang={lang} view={view} />
+      <Suspense fallback={viewFallback}>
       {view === 'landing'  && <LandingPage onStudent={() => setView('s-login')} onCourse={() => setView('c-login')} onTeacher={() => setView('t-pass')} />}
       {view === 't-pass'   && <TeacherPass t={t} val={passVal} setVal={setPassVal} err={passErr} onSubmit={() => { if (passVal === (db.teacherPass || TEACHER_PASS)) { setView('teacher'); setPassErr(false) } else setPassErr(true) }} onBack={() => { setView('landing'); setPassVal(''); setPassErr(false) }} />}
       {view === 'teacher'  && <TeacherDash t={t} lang={lang} setLang={setLang} students={students} courseStudents={courseStudents} cadastrosPendentes={cadastrosPendentes} db={db} upDb={upDb} onPreview={id => { setId(id); setView('preview') }} onPreviewCourse={id => { setId(id); setView('course-preview') }} onLogout={() => setView('landing')} />}
@@ -159,6 +195,7 @@ export default function App() {
       {view === 'c-login'  && <CourseLogin lang={lang} u={courseLoginU} setU={setCourseLoginU} p={courseLoginP} setP={setCourseLoginP} err={courseLoginErr} busy={loggingIn} onLogin={doCourseLogin} onBack={() => { setView('landing'); setCourseLoginErr('') }} />}
       {view === 'course'         && <CourseApp lang={lang} sid={activeId} courseStudents={safeStudents(courseStudents)} db={studentSlice} upDb={upDb} onLogout={() => setView('landing')} />}
       {view === 'course-preview' && <CourseApp lang={lang} sid={activeId} courseStudents={safeStudents(courseStudents)} db={db} upDb={upDb} onLogout={() => setView('teacher')} />}
+      </Suspense>
     </>
   )
 }
