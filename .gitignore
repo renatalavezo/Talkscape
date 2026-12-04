@@ -12,3 +12,5 @@ migration-output
 auth-export*.json
 to-import.json
 canary-logins.json
+/*backup*.json
+/*export*.json

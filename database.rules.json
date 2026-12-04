@@ -33,8 +33,9 @@
           // Never with a username address (@alunos...): those logins are created only by the teacher.
           ".write": "auth != null && auth.uid === $id && !data.exists() && newData.child('id').val() === $id && newData.child('active').val() === false && newData.child('email').val() === auth.token.email && !auth.token.email.endsWith('@alunos.talkscape-by-renata.firebaseapp.com')",
           "$field": {
-            // Learners may only set basic fields; never journeys, levels or access.
-            ".validate": "(root.child('roles/' + auth.uid).val() === 'teacher' || root.child('roles/' + auth.uid).val() === 'admin') || $field.matches(/^(id|name|email|phone|username|avatar|active|createdAt)$/)"
+            // Learners may only set basic fields, as short text (active: boolean); never journeys,
+            // levels or access. Types are enforced so a hostile sign-up can't break the teacher's panel.
+            ".validate": "(root.child('roles/' + auth.uid).val() === 'teacher' || root.child('roles/' + auth.uid).val() === 'admin') || ($field.matches(/^(id|name|email|phone|username|avatar|createdAt)$/) && newData.isString() && newData.val().length <= 200) || ($field === 'active' && newData.isBoolean())"
           }
         }
       },
@@ -44,7 +45,7 @@
           ".read": "auth != null && auth.uid === $id",
           ".write": "auth != null && auth.uid === $id && !data.exists() && newData.child('id').val() === $id && newData.child('active').val() === false && newData.child('email').val() === auth.token.email && !auth.token.email.endsWith('@alunos.talkscape-by-renata.firebaseapp.com')",
           "$field": {
-            ".validate": "(root.child('roles/' + auth.uid).val() === 'teacher' || root.child('roles/' + auth.uid).val() === 'admin') || $field.matches(/^(id|name|email|avatar|active|createdAt)$/)"
+            ".validate": "(root.child('roles/' + auth.uid).val() === 'teacher' || root.child('roles/' + auth.uid).val() === 'admin') || ($field.matches(/^(id|name|email|avatar|createdAt)$/) && newData.isString() && newData.val().length <= 200) || ($field === 'active' && newData.isBoolean())"
           }
         }
       },

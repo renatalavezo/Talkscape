@@ -11,7 +11,7 @@ import { app, auth, firebaseConfig, connectEmulators } from '../firebase'
 import { ROOT } from '../data/paths'
 
 import { loginIdToEmail, isUsernameEmail } from './loginId'
-export { usernameToEmail, isUsernameEmail, loginIdToEmail, USERNAME_EMAIL_DOMAIN } from './loginId'
+export { usernameToEmail, isUsernameEmail, loginIdToEmail, USERNAME_EMAIL_DOMAIN, canonicalUsername, usernameProblem } from './loginId'
 
 // Passwords were always trimmed before hashing (legacy utils.checkPassword);
 // keep doing it so imported passwords keep working.

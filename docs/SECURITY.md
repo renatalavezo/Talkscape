@@ -40,7 +40,10 @@ Nada disso era validado pelo Firebase. **`VITE_TEACHER_PASS` não deve ser usada
 - **Apagar uma aluna no painel** remove o perfil e o acesso, mas a conta continua em *Authentication → Users*. Apague lá também.
 - **Quem tem email e usuário passa a entrar com o email** (o relatório da migração lista quem é).
 - **Cadastro público revela se um email já existe** ("Este email já está cadastrado"). É assim em qualquer cadastro do Firebase. Não revela nenhum outro dado.
-- **A aluna pode editar as próprias listas de dúvidas e tarefas de casa** (só as dela). Não há limite de tamanho por chave.
+- **A aluna pode editar as próprias listas de dúvidas e tarefas de casa** (só as dela), inclusive o texto das tarefas que a professora passou. Não há limite de tamanho nos dados de progresso dela.
+- **Uma aluna desativada ainda consegue ler os próprios dados** (nível, feedback, tarefas) pela API, mas não o conteúdo do curso, e não consegue gravar nada.
+- **O cadastro público não confirma o email.** Alguém pode se cadastrar com o email de outra pessoa; o perfil fica inativo. Antes de ativar, confirme com a pessoa (por exemplo, pelo pagamento ou pelo WhatsApp).
+- **Os campos do cadastro público** (nome, telefone…) têm tipo e tamanho validados pelas regras, para que um cadastro malicioso não quebre o painel. O app também tolera perfis malformados.
 - **Idioma:** agora é preferência de cada aparelho.
 
 ## 3. Login por usuário (alunas sem email)
@@ -50,9 +53,15 @@ O Firebase Authentication (Email/Senha) só aceita um email como identificador. 
 ```
 bia            →  bia@alunos.talkscape-by-renata.firebaseapp.com
 Maria.Souza    →  maria.souza@alunos.talkscape-by-renata.firebaseapp.com
-joão           →  jo~e3o@alunos.talkscape-by-renata.firebaseapp.com   (letras fora de a-z0-9._- viram ~código)
+joão           →  jo~0000e3o@alunos.talkscape-by-renata.firebaseapp.com   (fora de a-z0-9._- vira ~ + 6 dígitos hexadecimais)
+.bia           →  ~00002ebia@alunos.talkscape-by-renata.firebaseapp.com   (ponto no início, no fim ou repetido também é codificado)
 ```
 
+- **A regra:**
+  - tira os espaços das pontas e passa para minúsculas, como o app antigo fazia;
+  - normaliza o Unicode (NFC), então "joão" digitado em qualquer aparelho é o mesmo usuário;
+  - usa códigos de **tamanho fixo**, então a codificação é reversível: dois usuários diferentes **nunca** geram o mesmo email. Um teste com 20 mil usuários aleatórios comprova isso.
+- **Usuários inválidos:** não podem conter `@` nem ser longos demais. O painel da professora recusa esses usuários, e a migração bloqueia se encontrar algum.
 - **Como o login funciona:** a aluna digita o usuário no campo "Email ou usuário". Se o texto não tem `@`, o próprio navegador calcula o email sintético e chama o login normal do Firebase. Igual ao app antigo, maiúsculas e espaços nas pontas não importam.
 - **Não existe tabela de busca nem servidor.** O app nunca consulta "qual é o email deste usuário". Por isso:
   - nenhum email real é exposto;
@@ -85,7 +94,10 @@ function legacyToFirebaseHash(stored) {
 }
 ```
 - **O `uid` de cada conta é o id atual da aluna.** Todo o progresso continua ligado a ela.
-- **Importação:** `firebase auth:import … --hash-algo=SHA256 --rounds=1`. No login, o Firebase calcula SHA-256 do que a aluna digitou e compara com esses bytes. O app novo também tira os espaços das pontas antes de enviar, como o antigo.
+- **Importação:** `firebase auth:import … --hash-algo=SHA256 --rounds=1`. No login, o Firebase calcula SHA-256 do que a aluna digitou e compara com esses bytes. O app novo também tira os espaços das pontas antes de enviar, como o antigo. O app antigo também calculava o hash da senha já sem espaços ao gravar.
+- **`--rounds=1` é o único valor possível.** O próprio CLI recusa `--rounds=0` para SHA256 (aceita de 1 a 8192), e qualquer outro valor mudaria o hash. Não existe "plano B": se o canário falhar, a migração para.
+- **O que os testes offline provam:** a conversão preserva os 32 bytes (testado com 10 mil hashes aleatórios). O hash calculado pelo app antigo (WebCrypto, como no navegador) é igual ao que o Firebase deveria calcular, para senhas com espaços, acentos, Unicode decomposto, emoji, aspas e tabulação. Os arquivos passam pela validação do próprio `firebase-tools`.
+- **O que só o canário num projeto real prova:** que o Firebase de fato faz SHA-256 × 1 sem sal; que aceita no login uma senha com menos de 6 caracteres; e que aceita os endereços com `~`.
 - **Ninguém precisa criar senha nova.** No primeiro login, o Firebase passa a guardar a senha no formato seguro dele.
 
 ### Teste-canário
@@ -110,7 +122,8 @@ Os testes offline (`npm run test:migration`) também comprovam, para cada caso e
 
 ### Senhas inválidas e contas duplicadas
 - **Sem senha salva:** listada em "Precisa de atenção". Com email, usa "Esqueci minha senha". Sem email, a professora recria.
-- **Sem email nem usuário, usuário com `@` ou longo demais:** listado em "Precisa de atenção". Corrija os dados e exporte de novo.
+- **Sem email nem usuário:** listado em "Precisa de atenção". Ela também não conseguia entrar no app antigo.
+- **Usuário com `@` ou longo demais, email inválido, id repetido ou inválido:** `prepare.mjs` **para e não gera nenhum arquivo de importação**. Corrija os dados e exporte de novo.
 - **Mesmo email ou usuário em duas alunas:** `prepare.mjs` **para e não gera nenhum arquivo de importação**.
 - **Email que já pertence a outra conta no Authentication** (a professora, um canário, alguém que "reservou" o endereço): `auth-plan.mjs` **para e não gera nada**. Isso é necessário porque a importação em massa do Firebase não confere duplicidade de email de forma confiável.
 
@@ -132,7 +145,14 @@ Os testes offline (`npm run test:migration`) também comprovam, para cada caso e
       - o app de ensaio é gerado com `VITE_FIREBASE_CONFIG='<config web do ensaio>' npm run build`;
       - o script de login é chamado com `FIREBASE_API_KEY=<chave web do ensaio>`.
    4. Ensaie também a recuperação (§6).
-   5. No fim, apague o projeto de ensaio: ele terá recebido uma cópia dos dados.
+   5. **O ensaio só passa se provar o que os testes locais não conseguem:**
+      - os 4 canários entram (SHA-256 × 1 sem sal, senha curta, acentos);
+      - um usuário com acento (por exemplo `joão.teste`) é importado e entra digitando o usuário;
+      - `firebase database:get`/`database:set`, `auth:export` e `auth:import` funcionam com os arquivos gerados;
+      - importar de novo **o mesmo** arquivo, de propósito, **não** muda a senha de uma conta já existente (troque a senha de uma aluna de ensaio antes). Se mudar, fica provado por que o §7 proíbe reimportar;
+      - as regras publicadas se comportam como nos testes (aluna não lê outra aluna; cadastro público fica inativo);
+      - o modo manutenção, publicado de verdade no Hosting, aparece num celular com o app instalado.
+   6. No fim, apague o projeto de ensaio: ele terá recebido uma cópia dos dados.
 2. **Acesso ao projeto:** em *Configurações do projeto → Usuários e permissões*, deixe só você. Quem tem papel de Proprietário ou Editor consegue gravar `/roles` pelo Console. Ative a verificação em duas etapas na sua conta Google.
 3. **Uma aluna-canário real (recomendado):** no app atual, crie pelo painel a aluna `canario.teste` com uma senha que você saiba. Ela será migrada como uma aluna de verdade. Use-a no teste do passo B10 e apague-a depois.
 
@@ -235,7 +255,7 @@ Tudo o que muda a produção é feito por você, com o seu login do Firebase CLI
 
 ## 8. Desenvolvimento e testes locais (sem tocar em produção)
 - `npm run test:migration`: testes offline dos scripts de migração (conversão de hashes, canários, duplicados, `auth-plan`, `check-db`, pastas proibidas).
-- `npm run test:rules`: testes das regras e das regras de bloqueio, nos emuladores (sobem e descem sozinhos).
+- `npm run test:rules`: testes das regras, das regras de bloqueio e da importação interrompida e retomada, nos emuladores (sobem e descem sozinhos).
 - `npm run emulators` sobe o Auth e o Database localmente. Em outro terminal:
   - `node tests/emulator/seed.mjs` carrega dados **fictícios**;
   - `VITE_USE_EMULATORS=true npm run dev` roda o app contra os emuladores.

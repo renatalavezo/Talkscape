@@ -146,3 +146,28 @@ test('roles cannot be written by any client, by any route', async () => {
   }
   assert.deepEqual(await dbAdmin('GET', 'roles'), { [ACCOUNTS.teacher.uid]: 'teacher' }, 'roles unchanged')
 })
+
+test('self-registration: field types and sizes are enforced (a hostile sign-up cannot break the teacher panel)', async () => {
+  const s = await signUp('tipos@example.com', 'senhaTipos1')
+  const base = { id: s.localId, name: 'Tipos', email: 'tipos@example.com', active: false }
+  const put = body => as(s.idToken, 'PUT', `talkscape_v1/students/${s.localId}`, body)
+  assert.equal(await put({ ...base, name: { evil: 1 } }), DENIED, 'name as object')
+  assert.equal(await put({ ...base, name: 'A'.repeat(201) }), DENIED, 'name too long')
+  assert.equal(await put({ ...base, phone: 119 }), DENIED, 'phone as number')
+  assert.equal(await put({ ...base, active: 'false' }), DENIED, 'active as text')
+  assert.equal(await put({ ...base, avatar: ['Lily'] }), DENIED, 'avatar as list')
+  const c = await signUp('tipos2@example.com', 'senhaTipos1')
+  assert.equal(await as(c.idToken, 'PUT', `talkscape_v1/courseStudents/${c.localId}`, { id: c.localId, name: ['x'], email: 'tipos2@example.com', active: false }), DENIED)
+  assert.equal(await put({ ...base, phone: '11 9', avatar: 'Lily', createdAt: '2026-12-04', username: 'tipos_ab12' }), OK, 'a normal sign-up still works')
+})
+
+test('inactive learners: own profile and own folder only; no content, no writes, nothing of others', async () => {
+  await dbAdmin('PUT', `talkscape_v1/students/${C}/active`, false) // an earlier test activated Caio
+  assert.equal(await as('caio', 'GET', `talkscape_v1/students/${C}`), OK)
+  assert.equal(await as('caio', 'GET', `talkscape_v1/users/${C}`), OK, 'documented: her own data stays readable')
+  assert.equal(await as('caio', 'GET', 'talkscape_v1/content'), DENIED)
+  assert.equal(await as('caio', 'GET', `talkscape_v1/users/${A}`), DENIED)
+  assert.equal(await as('caio', 'GET', `talkscape_v1/students/${A}`), DENIED)
+  for (const k of [`jsd_${C}`, `hab_${C}`, `avatar_${C}`, `cq_${C}`, `hw_${C}`, `lv_${C}`]) assert.equal(await as('caio', 'PUT', `talkscape_v1/users/${C}/${k}`, 'x'), DENIED, k)
+  assert.equal(await as('caio', 'PATCH', `talkscape_v1/students/${C}`, { active: true }), DENIED, 'cannot activate herself')
+})

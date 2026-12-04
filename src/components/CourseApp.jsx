@@ -45,7 +45,7 @@ export default function CourseApp({ lang, sid, courseStudents, db, upDb, onLogou
   if (!student) return null
 
   const myAvatar = db[`avatar_${sid}`] || student.avatar || 'Lily'
-  const firstName = student.name.split(' ')[0]
+  const firstName = String(student.name ?? '').split(' ')[0]
 
   const jids = student.jids || (student.jid ? [student.jid] : [])
   const jid = selJid && jids.includes(selJid) ? selJid : jids[0] || null

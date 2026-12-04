@@ -8,6 +8,8 @@ import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { flatten } from '../../src/data/paths.js'
+import { usernameToEmail, canonicalUsername, loginIdToEmail, usernameProblem, USERNAME_EMAIL_DOMAIN } from '../../src/auth/loginId.js'
+import { webcrypto, randomBytes } from 'node:crypto'
 
 const FIXTURE = 'tests/fixtures/legacy-export.json'
 const tmp = () => mkdtempSync(join(tmpdir(), 'ts-mig-test-'))
@@ -69,10 +71,24 @@ test('duplicate logins block the migration and nothing importable is written', (
   assert.match(readFileSync(join(out, 'report.md'), 'utf8'), /repetido `ana@example.com`/)
 })
 
-test('usernames that could not sign in are reported', () => {
-  const f = withExport(n => { n.students[1].username = 'bia@casa' })
-  const { out } = prepare(f)
-  assert.match(readFileSync(join(out, 'report.md'), 'utf8'), /contém "@"/)
+test('logins that could not work block the migration: "@" in a username, invalid email, duplicate id', () => {
+  const cases = [
+    [n => { n.students[1].username = 'bia@casa' }, /contém "@"/],
+    [n => { n.students[0].email = 'ana arroba gmail' }, /não é válido/],
+    [n => { n.courseStudents[0].id = n.students[0].id; n.courseStudents[0].email = 'outra@example.com' }, /Id duplicado/],
+  ]
+  for (const [mutate, why] of cases) {
+    const { out, r } = prepare(withExport(mutate))
+    assert.equal(r.status, 1, String(why))
+    assert.match(readFileSync(join(out, 'report.md'), 'utf8'), why)
+    assert.ok(!existsSync(join(out, 'auth-import.json')), 'nothing importable may be written')
+  }
+})
+
+test('two usernames that look different but normalize to the same login are caught as duplicates', () => {
+  const f = withExport(n => { n.students.push({ id: 'st_dup', name: 'Bia 2', username: ' BIA ', password: 'outra1' }) })
+  const { r } = prepare(f)
+  assert.equal(r.status, 1)
 })
 
 test('an already-migrated export is refused; output never goes where Git or Hosting would pick it up', () => {
@@ -161,4 +177,88 @@ test('flatten: a key named after another learner is ignored when it sits in some
   assert.deepEqual(f.hw_d22, ['real']); assert.equal(f.jsd_a1, 1)
   const g = flatten({ users: { a1: { hw_d22: ['forged'] } }, courseStudents: { d22: { id: 'd22' } } })
   assert.equal(g.hw_d22, undefined)
+})
+
+// ---- usernames → synthetic login address ----
+// Reverse of usernameToEmail, to prove no two usernames share an address.
+const decode = email => email.split('@')[0].replace(/~([0-9a-f]{6})/g, (_, h) => String.fromCodePoint(parseInt(h, 16)))
+
+test('usernames: same rules as the old login (trim, case) plus Unicode NFC', () => {
+  assert.equal(usernameToEmail(' BIA '), usernameToEmail('bia'))
+  assert.equal(usernameToEmail('JOÃO'), usernameToEmail('joão'))
+  assert.equal(usernameToEmail('joão'.normalize('NFD')), usernameToEmail('joão'.normalize('NFC')), 'composed and decomposed accents are one username')
+  assert.equal(loginIdToEmail('  Bia '), usernameToEmail('bia'))
+  assert.equal(loginIdToEmail(' Ana@Example.com '), 'ana@example.com', 'anything with @ is an email')
+})
+
+test('usernames: the encoding is reversible, so two different usernames never share an address', () => {
+  // the collisions found in the audit (variable-length escapes)
+  assert.notEqual(usernameToEmail('é1'), usernameToEmail('ຑ'))
+  assert.notEqual(usernameToEmail('ãa'), usernameToEmail('ฺ'))
+  assert.notEqual(usernameToEmail('a~e9'), usernameToEmail('a绩'))
+  // fuzz: random usernames from a hostile alphabet
+  const alphabet = ['a', 'z', '0', '9', '.', '_', '-', '~', ' ', '@', 'é', 'ã', 'ç', 'Ç', 'ß', 'İ', '́', 'ຑ', '😀', ' ', 'e', '1']
+  const seen = new Map()
+  for (let i = 0; i < 20000; i++) {
+    const len = 1 + (randomBytes(1)[0] % 8)
+    const name = Array.from(randomBytes(len), b => alphabet[b % alphabet.length]).join('')
+    const canon = canonicalUsername(name)
+    if (!canon || canon.includes('@')) continue
+    const email = usernameToEmail(name)
+    assert.equal(decode(email), canon, `not reversible: ${JSON.stringify(name)}`)
+    if (seen.has(email)) assert.equal(seen.get(email), canon, `collision: ${JSON.stringify(name)}`)
+    seen.set(email, canon)
+  }
+})
+
+test('usernames: every address is a valid email local part', () => {
+  for (const name of ['.bia', 'bia.', 'a..b', '...', 'maria.souza', 'ana maria', 'joão', '~', '😀']) {
+    const [local, domain] = usernameToEmail(name).split('@')
+    assert.equal(domain, USERNAME_EMAIL_DOMAIN)
+    assert.match(local, /^[a-z0-9_~-]+(\.[a-z0-9_~-]+)*$/, `${name} → ${local}`)
+  }
+  assert.equal(usernameProblem('a@b'), 'at-sign')
+  assert.equal(usernameProblem('   '), 'empty')
+  assert.equal(usernameProblem('ç'.repeat(10)), 'too-long')
+  assert.equal(usernameProblem('maria.souza'), null)
+})
+
+// ---- password hashes ----
+test('hex → base64 keeps the exact 32 bytes (10,000 random hashes)', () => {
+  for (let i = 0; i < 10000; i++) {
+    const bytes = randomBytes(32), hex = bytes.toString('hex')
+    const b64 = Buffer.from(hex, 'hex').toString('base64') // the conversion prepare.mjs uses
+    const back = Buffer.from(b64, 'base64')
+    assert.equal(back.length, 32); assert.ok(back.equals(bytes))
+    assert.ok(Buffer.from(b64.replace(/\//g, '_').replace(/\+/g, '-'), 'base64url').equals(bytes), 'web-safe form sent by the CLI')
+  }
+})
+
+test('every kind of password: old app hash (WebCrypto, as in the browser) = what Firebase will check', async () => {
+  const oldHashPassword = async plain => Buffer.from(await webcrypto.subtle.digest('SHA-256', new TextEncoder().encode(plain))).toString('hex') // utils.js @258ac60
+  const passwords = ['senha123', 'ab12c', '  com espaços  ', 'Ção ñé 2026', 'joão'.normalize('NFD'), 'emoji 😀🎉', 'tab\tdentro', 'aspas "\' \\ /', ' nbsp ', 'x'.repeat(200)]
+  for (const p of passwords) {
+    const data = JSON.parse(readFileSync(FIXTURE, 'utf8'))
+    data.talkscape_v1.students[0].password = await oldHashPassword(p.trim())   // stored by the old app (it hashed the trimmed password)
+    data.talkscape_v1.students[1].password = p                                   // legacy plain text
+    const f = join(tmp(), 'e.json'); writeFileSync(f, JSON.stringify(data))
+    const { out, r } = prepare(f); assert.equal(r.status, 0, r.stdout)
+    const users = read(out, 'auth-import.json').users
+    for (const id of ['st_1700000000000_ab12', '1700000000001']) {
+      const u = users.find(x => x.localId === id)
+      assert.ok(firebaseAccepts(u, p), `${JSON.stringify(p)} (${id})`)
+      assert.ok(!firebaseAccepts(u, p + 'x'))
+    }
+  }
+})
+
+test('auth-plan: a plan with the same uid or email twice is refused; never writes into published folders', () => {
+  const { out } = prepare()
+  const ex = join(out, 'existing.json'); writeFileSync(ex, JSON.stringify({ users: [] }))
+  const users = read(out, 'auth-import.json').users
+  const dup = join(out, 'dup.json'); writeFileSync(dup, JSON.stringify({ users: [...users, { ...users[0], email: 'zz@example.com' }] }))
+  const r = run('auth-plan.mjs', ex, dup)
+  assert.equal(r.status, 1); assert.match(r.stdout, /uid .* 2 vezes/)
+  const bad = run('auth-plan.mjs', ex, join(out, 'auth-import.json'), 'public/to-import.json')
+  assert.equal(bad.status, 1); assert.ok(!existsSync('public/to-import.json'))
 })

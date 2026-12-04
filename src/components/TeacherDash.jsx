@@ -11,7 +11,7 @@ import Icon from './Icon'
 import Logo from './Logo'
 import ActivityEditor from './ActivityEditor'
 import CalSection from './CalSection'
-import { usernameToEmail } from '../auth/accounts'
+import { usernameToEmail, canonicalUsername, usernameProblem } from '../auth/accounts'
 import { useIsMobile } from '../hooks/useIsMobile'
 
 const SIMPLE_LEVEL = { A1:'beginner', A2:'beginner', B1:'intermediate', B2:'intermediate', C1:'advanced', C2:'advanced' }
@@ -217,7 +217,8 @@ export default function TeacherDash({ t, lang, setLang, students, courseStudents
 
   const addStudent = async () => {
     if (!newName.trim() || !newUser.trim() || !newPass.trim()) { setAddErr(t.fillAll); return }
-    if (students.find(s => (s.username || '').toLowerCase() === newUser.trim().toLowerCase())) { setAddErr(t.usernameExists); return }
+    if (students.find(s => canonicalUsername(s.username) === canonicalUsername(newUser))) { setAddErr(t.usernameExists); return }
+    if (!newEmail.trim() && usernameProblem(newUser)) { setAddErr(lang === 'pt' ? 'Usuário inválido: não use "@" nem nomes muito longos.' : 'Invalid username: no "@" and not too long.'); return }
     if (newPass.trim().length < 6) { setAddErr(lang === 'pt' ? 'A senha precisa ter pelo menos 6 caracteres.' : 'The password needs at least 6 characters.'); return }
     if (creating) return
     // A Firebase Auth account is created for the learner; her profile id is the
@@ -245,8 +246,8 @@ export default function TeacherDash({ t, lang, setLang, students, courseStudents
   }
 
   const sorted = [...students]
-    .filter(s => s.name.toLowerCase().includes(q.toLowerCase()) || (s.username || '').toLowerCase().includes(q.toLowerCase()))
-    .sort((a, b) => a.name.localeCompare(b.name))
+    .filter(s => String(s.name ?? '').toLowerCase().includes(q.toLowerCase()) || String(s.username ?? '').toLowerCase().includes(q.toLowerCase()))
+    .sort((a, b) => String(a.name ?? '').localeCompare(String(b.name ?? '')))
 
   const journeyOf = sid => db[`jrn_${sid}`] ? JOURNEY_MAP[db[`jrn_${sid}`]] : null
 

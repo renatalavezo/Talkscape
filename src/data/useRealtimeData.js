@@ -10,7 +10,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { onValue, update } from 'firebase/database'
 import { dbRef, getRoot } from '../firebase'
-import { ROOT, RECORD_LISTS, flatten, pathForKey, recordsById, stripUndefined, sameJson } from './paths'
+import { ROOT, RECORD_LISTS, flatten, pathForKey, recordsById, stripUndefined, sameJson, safeRecord } from './paths'
 
 const SAVE_DEBOUNCE_MS = 800
 const isPermissionError = e => String(e?.code || e?.message || e).toLowerCase().includes('permission')
@@ -61,8 +61,8 @@ export function useRealtimeData(mode, uid) {
       publish({
         ...flatten({ users: { [uid]: parts.users || {} } }),
         ...(parts.content || {}),
-        students: parts.students ? [parts.students] : [],
-        courseStudents: parts.courseStudents ? [parts.courseStudents] : [],
+        students: parts.students ? [safeRecord(parts.students)] : [],
+        courseStudents: parts.courseStudents ? [safeRecord(parts.courseStudents)] : [],
       })
       setReady(true)
     }

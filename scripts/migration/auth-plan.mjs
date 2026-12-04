@@ -14,11 +14,17 @@
 // Exit 0 = no conflicts (to-import.json written; "complete" if it is empty).
 // Exit 1 = conflicts: nothing written. Fix them first (see the messages).
 import { readFileSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve, relative, isAbsolute } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 const [existingPath, planPath, outArg] = process.argv.slice(2)
 if (!existingPath || !planPath) { console.error('Usage: auth-plan.mjs <auth-export.json> <auth-import.json> [to-import.json]'); process.exit(2) }
-const out = outArg || join(dirname(planPath), 'to-import.json')
+const out = resolve(outArg || join(dirname(planPath), 'to-import.json'))
+const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
+const inside = (p, dir) => { const r = relative(dir, p); return r === '' || (!r.startsWith('..') && !isAbsolute(r)) }
+if (['dist', 'public', 'src'].some(d => inside(out, join(repo, d)))) {
+  console.error(`Recusado: ${out} fica dentro de dist/, public/ ou src/, que vão para o site publicado.`); process.exit(1)
+}
 
 const usersOf = p => (JSON.parse(readFileSync(p, 'utf8')).users || [])
 const existing = usersOf(existingPath)
@@ -30,6 +36,12 @@ const byEmail = new Map()
 for (const u of existing) if (u.email) byEmail.set(norm(u.email), [...(byEmail.get(norm(u.email)) || []), u.localId])
 
 const conflicts = [], done = [], todo = []
+// The plan itself must not contain the same uid or email twice.
+for (const [field, label] of [['localId', 'uid'], ['email', 'email']]) {
+  const seen = new Map()
+  for (const u of plan) { const k = field === 'email' ? norm(u.email) : u.localId; seen.set(k, (seen.get(k) || 0) + 1) }
+  for (const [k, n] of seen) if (k && n > 1) conflicts.push(`O arquivo de importação tem o ${label} ${k} ${n} vezes. Gere-o de novo com prepare.mjs.`)
+}
 for (const [email, uids] of byEmail) if (uids.length > 1) conflicts.push(`Já existem ${uids.length} contas com o mesmo email ${email} (uids ${uids.join(', ')}). Apague as que não são da aluna.`)
 for (const u of plan) {
   const cur = byUid.get(u.localId)

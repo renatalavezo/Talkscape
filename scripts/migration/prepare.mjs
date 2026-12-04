@@ -3,7 +3,7 @@
 // Offline: reads a Realtime Database JSON export, writes files. It never
 // connects to Firebase. See docs/SECURITY.md for the full cutover procedure.
 //
-//   node scripts/migration/prepare.mjs <export.json> [outDir] [--allow-conflicts]
+//   node scripts/migration/prepare.mjs <export.json> [outDir]
 //
 // Outputs (outDir, default ./migration-output — git-ignored, contains password
 // hashes and personal data: keep it private and delete it after the cutover):
@@ -18,13 +18,12 @@ import { join, resolve, relative, dirname, isAbsolute } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { RECORD_LISTS, pathForKey, isDroppedKey, cleanRecord } from '../../src/data/paths.js'
-import { usernameToEmail } from '../../src/auth/loginId.js'
+import { usernameToEmail, usernameProblem } from '../../src/auth/loginId.js'
 
 const args = process.argv.slice(2)
-const allowConflicts = args.includes('--allow-conflicts')
 const [inputPath, outDirArg] = args.filter(a => !a.startsWith('--'))
 if (!inputPath) {
-  console.error('Usage: node scripts/migration/prepare.mjs <export.json> [outDir] [--allow-conflicts]')
+  console.error('Usage: node scripts/migration/prepare.mjs <export.json> [outDir]')
   process.exit(2)
 }
 const outDir = resolve(outDirArg || 'migration-output')
@@ -60,15 +59,18 @@ const ids = [...lists.students, ...lists.courseStudents].map(r => String(r.id))
 
 const report = { problems: [], notes: [] }
 const problem = (msg) => report.problems.push(msg)
+// Problems that would leave someone unable to sign in or break the import: block.
+const blockers = []
+const blocker = (msg) => { blockers.push(msg); problem(msg) }
 const note = (msg) => report.notes.push(msg)
 
 // ---- duplicate ids ----
 const seenIds = new Map()
 for (const [list, recs] of Object.entries(lists)) for (const r of recs) {
   const id = String(r.id)
-  if (seenIds.has(id)) problem(`Id duplicado \`${id}\` em ${seenIds.get(id)} e ${list}.`)
+  if (seenIds.has(id)) blocker(`Id duplicado \`${id}\` em ${seenIds.get(id)} e ${list}: seriam duas contas com o mesmo UID.`)
   else seenIds.set(id, list)
-  if (id.length > 128 || /[.#$[\]/]/.test(id)) problem(`Id inválido para Firebase Auth: \`${id}\` (${list}).`)
+  if (id.length > 128 || /[.#$[\]/]/.test(id)) blocker(`Id inválido para Firebase Auth: \`${id}\` (${list}).`)
 }
 
 // ---- Firebase Auth accounts (uid = existing id, passwords preserved) ----
@@ -91,18 +93,21 @@ const shortPlain = []
 for (const [list, recs] of Object.entries(lists)) for (const r of recs) {
   const id = String(r.id)
   const email = String(r.email || '').trim().toLowerCase()
-  const authEmail = email || (list === 'students' && r.username ? usernameToEmail(r.username) : '')
+  const hasUsername = list === 'students' && usernameProblem(r.username) !== 'empty'
+  const authEmail = email || (hasUsername ? usernameToEmail(r.username) : '')
   if (!authEmail) { problem(`${r.name || id} (${list}, id \`${id}\`) não tem email nem usuário: não há como entrar. Adicione um email antes de migrar.`); continue }
   if (!email && authEmail) {
     const u = String(r.username).trim()
-    if (u.includes('@')) problem(`${r.name || id}: o usuário \`${u}\` contém "@", e o login novo trataria isso como email. Dê um email a ela ou troque o usuário antes de migrar.`)
-    if (authEmail.split('@')[0].length > 64) problem(`${r.name || id}: o usuário \`${u}\` é longo demais para virar login (máx. ~60 caracteres simples). Troque o usuário antes de migrar.`)
+    const why = usernameProblem(u)
+    if (why === 'at-sign') blocker(`${r.name || id}: o usuário \`${u}\` contém "@", e o login novo trataria isso como email. Dê um email a ela ou troque o usuário antes de migrar.`)
+    if (why === 'too-long') blocker(`${r.name || id}: o usuário \`${u}\` é longo demais para virar login. Troque o usuário antes de migrar.`)
   }
-  if (email && r.username) usernameButHasEmail.push(`${r.name || id} — entrará com **${email}** (não mais com o usuário \`${r.username}\`)`)
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) blocker(`${r.name || id} (${list}): o email \`${email}\` não é válido, e o Firebase recusaria a conta. Corrija o email antes de migrar.`)
+  if (email && hasUsername) usernameButHasEmail.push(`${r.name || id} — entrará com **${email}** (não mais com o usuário \`${r.username}\`)`)
 
   // Same precedence the old login used: a changed password (pwd_<id>) wins.
   const stored = node[`pwd_${id}`] || r.password
-  const user = { localId: id, email: authEmail, emailVerified: false, displayName: r.name || undefined }
+  const user = { localId: id, email: authEmail, emailVerified: false, displayName: r.name ? String(r.name).slice(0, 256) : undefined }
   if (!stored) {
     withoutPassword++
     problem(`${r.name || id} (${list}) não tem senha salva: ${email ? 'precisará usar "Esqueci minha senha".' : 'sem email, precisará que a professora recrie a conta.'}`)
@@ -143,7 +148,7 @@ for (const [key, val] of Object.entries(node)) {
 }
 
 // ---- write ----
-const blocked = conflicts.length && !allowConflicts
+const blocked = conflicts.length > 0 || blockers.length > 0
 mkdirSync(outDir, { recursive: true })
 // Canaries: throwaway accounts that go through the SAME conversion as the real
 // ones, one per case the old app allowed. Import them alone first and check
@@ -176,7 +181,7 @@ note(`Chaves descartadas (senhas agora no Firebase Auth; idioma agora é por dis
 
 const md = `# Relatório de migração — TalkScape
 
-${blocked ? '> **BLOQUEADO:** há logins repetidos. Corrija os dados (ou rode com `--allow-conflicts` sabendo que o Firebase vai recusar as contas repetidas) e rode de novo. Nenhum arquivo de importação foi gerado.\n' : ''}
+${blocked ? '> **BLOQUEADO:** há logins repetidos, ids repetidos ou logins inválidos (veja "Precisa de atenção"). Corrija os dados e rode de novo. Nenhum arquivo de importação foi gerado.\n' : ''}
 ## Resumo
 ${report.notes.map(n => `- ${n}`).join('\n')}
 

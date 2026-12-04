@@ -92,12 +92,24 @@ export function flatten(tree = {}) {
     } else if (k === 'content') {
       Object.assign(flat, v)
     } else if (RECORD_LISTS.includes(k)) {
-      flat[k] = Object.values(v || {}).filter(Boolean)
+      flat[k] = Object.values(v || {}).filter(r => r && typeof r === 'object').map(safeRecord)
     } else if (!STRUCTURAL.has(k)) {
       flat[k] = v
     }
   }
   return flat
+}
+
+// Text fields of a profile are always text for the UI, whatever is stored
+// (the rules enforce this for sign-ups; this guards against anything else).
+const TEXT_FIELDS = ['id', 'name', 'email', 'phone', 'username', 'avatar', 'createdAt']
+export function safeRecord(r) {
+  const out = { ...r }
+  for (const f of TEXT_FIELDS) {
+    if (out[f] == null || typeof out[f] === 'string') continue
+    out[f] = typeof out[f] === 'number' || typeof out[f] === 'boolean' ? String(out[f]) : ''
+  }
+  return out
 }
 
 // A profile record as stored: never with a password field.
