@@ -191,7 +191,7 @@ test('usernames: same rules as the old login (trim, case) plus Unicode NFC', () 
   assert.equal(loginIdToEmail(' Ana@Example.com '), 'ana@example.com', 'anything with @ is an email')
 })
 
-test('usernames: the encoding is reversible, so two different usernames never share an address', () => {
+test('usernames: after normalization the encoding is reversible, so two different CANONICAL usernames never share an address', () => {
   // the collisions found in the audit (variable-length escapes)
   assert.notEqual(usernameToEmail('é1'), usernameToEmail('ຑ'))
   assert.notEqual(usernameToEmail('ãa'), usernameToEmail('ฺ'))
@@ -278,4 +278,40 @@ test('rehearsal learners: stored like the old app, and their logins match what F
   assert.ok(logins.some(l => l.password.length < 6) && logins.some(l => /[^\x00-\x7f]/.test(l.typed)))
   assert.equal(run('add-rehearsal-learners.mjs', FIXTURE, 'public/x.json').status, 1)
   assert.ok(!existsSync('public/x.json'))
+})
+
+test('homework: old "done" ticks move to hwd_, statements keep everything else', () => {
+  const f = withExport(n => {
+    const id = n.students[0].id
+    n[`hw_${id}`] = [{ id: 'h1', en: 'A', pt: 'A', cat: 'writing', done: true }, { id: 'h2', en: 'B', pt: 'B', cat: 'reading', done: false, due: '2026-12-10' }]
+  })
+  const { out, r } = prepare(f); assert.equal(r.status, 0, r.stdout)
+  const tree = read(out, 'talkscape_v1.json'), A = 'st_1700000000000_ab12'
+  assert.deepEqual(tree.users[A][`hw_${A}`], [{ id: 'h1', en: 'A', pt: 'A', cat: 'writing' }, { id: 'h2', en: 'B', pt: 'B', cat: 'reading', due: '2026-12-10' }])
+  assert.deepEqual(tree.users[A][`hwd_${A}`], { h1: true })
+  const g = withExport(n => { n[`hw_${n.students[0].id}`] = [{ en: 'sem id', done: true }] })
+  assert.match(readFileSync(join(prepare(g).out, 'report.md'), 'utf8'), /sem id válido/)
+})
+
+test('tools.mjs: count / same (key order ignored) / partial, and partial refuses published folders', () => {
+  const d = tmp()
+  const a = join(d, 'a.json'), b = join(d, 'b.json')
+  writeFileSync(a, JSON.stringify({ talkscape_v1: { students: [{ id: 's1' }, null, { id: 's2' }], courseStudents: { c1: { id: 'c1' } } } }))
+  writeFileSync(b, JSON.stringify({ talkscape_v1: { courseStudents: { c1: { id: 'c1' } }, students: [{ id: 's1' }, null, { id: 's2' }] } }))
+  assert.match(run('tools.mjs', 'count', a).stdout, /^2 alunas particulares, 1 alunas de curso \(formato antigo\)/)
+  let r = run('tools.mjs', 'same', a, b); assert.equal(r.status, 0); assert.match(r.stdout, /IGUAIS/)
+  writeFileSync(b, JSON.stringify({ talkscape_v1: { students: [{ id: 's1' }] } }))
+  r = run('tools.mjs', 'same', a, b); assert.equal(r.status, 1); assert.match(r.stdout, /DIFERENTES/)
+  const plan = join(d, 'auth-import.json'), part = join(d, 'parcial.json')
+  writeFileSync(plan, JSON.stringify({ users: [{ localId: 'u1' }, { localId: 'u2' }, { localId: 'u3' }] }))
+  r = run('tools.mjs', 'partial', plan, part, '2'); assert.equal(r.status, 0)
+  assert.deepEqual(JSON.parse(readFileSync(part, 'utf8')).users.map(u => u.localId), ['u1', 'u2'])
+  r = run('tools.mjs', 'partial', plan, 'public/parcial.json', '2'); assert.equal(r.status, 1)
+  assert.ok(!existsSync('public/parcial.json'))
+  assert.equal(run('tools.mjs').status, 2)
+  rmSync(d, { recursive: true, force: true })
+})
+
+test('teacher-role.json holds exactly the string "teacher"', () => {
+  assert.equal(JSON.parse(readFileSync('scripts/migration/teacher-role.json', 'utf8')), 'teacher')
 })

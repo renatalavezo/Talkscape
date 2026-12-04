@@ -182,16 +182,26 @@ const check = async (name, fn) => {
     await ctx.close()
   })
 
-  await check('learner marks homework (Lição) as done; it is saved to her own data', async () => {
+  await check('learner ticks homework (Lição) as done and back; statements stay untouched', async () => {
     const { ctx, page } = await fresh()
     await studentLogin(page, ACCOUNTS.ana.email, ACCOUNTS.ana.password)
     await page.getByText('Olá, Ana').waitFor({ timeout: 15000 })
     await skipTour(page)
-    await page.getByRole('button', { name: 'Lição', exact: true }).first().click()
-    await page.getByText('Write a postcard').first().click()
+    await step('aba Lição', page.getByRole('button', { name: 'Lição', exact: true }).first().click({ timeout: 10000 }))
+    await step('marcar tarefa', page.getByText('Write a postcard').first().click({ timeout: 10000 }))
     await page.waitForTimeout(1500)
+    const done = await dbAdmin('GET', `talkscape_v1/users/${A}/hwd_${A}`)
+    assert.equal(done?.h1, true, 'homework not saved as done')
     const hw = await dbAdmin('GET', `talkscape_v1/users/${A}/hw_${A}`)
-    assert.equal(hw[0].done, true, 'homework not saved as done')
+    assert.equal(hw[0].en, 'Write a postcard', 'statement changed'); assert.ok(!('done' in hw[0]), 'tick written into the statement')
+    await page.reload()
+    await page.getByRole('button', { name: 'Já sou aluna' }).first().click() // session kept: straight in
+    await step('área da aluna após recarregar', page.getByText('Olá, Ana').waitFor({ timeout: 15000 }))
+    await skipTour(page)
+    await step('aba Lição após recarregar', page.getByRole('button', { name: 'Lição', exact: true }).first().click({ timeout: 10000 }))
+    await step('desmarcar após recarregar', page.getByText('Write a postcard').first().click({ timeout: 10000 }))
+    await page.waitForTimeout(1500)
+    assert.equal((await dbAdmin('GET', `talkscape_v1/users/${A}/hwd_${A}`))?.h1, false, 'untick not saved')
     await ctx.close()
   })
 

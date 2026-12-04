@@ -57,8 +57,12 @@
           "$key": {
             // ...and write only their own progress/choices, under their OWN id (never a key
             // named after another learner), and only while their access is active.
-            // Same list as LEARNER_WRITABLE in src/data/paths.js.
-            ".write": "auth != null && auth.uid === $id && ($key === 'jsd_' + $id || $key === 'cjsd_' + $id || $key === 'hab_' + $id || $key === 'chab_' + $id || $key === 'resv_' + $id || $key === 'avatar_' + $id || $key === 'seenTour_' + $id || $key === 'seenWelcome_' + $id || $key === 'cq_' + $id || $key === 'hw_' + $id || $key === 'sd_' + $id || $key.beginsWith('actScore_' + $id + '_')) && ((root.child('talkscape_v1/students/' + $id).exists() && root.child('talkscape_v1/students/' + $id + '/active').val() !== false) || root.child('talkscape_v1/courseStudents/' + $id + '/active').val() === true)"
+            // Same list as LEARNER_WRITABLE in src/data/paths.js. Homework statements (hw_) are
+            // NOT writable: the learner only records what she finished, in hwd_.
+            ".write": "auth != null && auth.uid === $id && ($key === 'jsd_' + $id || $key === 'cjsd_' + $id || $key === 'hab_' + $id || $key === 'chab_' + $id || $key === 'resv_' + $id || $key === 'avatar_' + $id || $key === 'seenTour_' + $id || $key === 'seenWelcome_' + $id || $key === 'cq_' + $id || $key === 'hwd_' + $id || $key === 'sd_' + $id || $key.beginsWith('actScore_' + $id + '_')) && ((root.child('talkscape_v1/students/' + $id).exists() && root.child('talkscape_v1/students/' + $id + '/active').val() !== false) || root.child('talkscape_v1/courseStudents/' + $id + '/active').val() === true)",
+            // hwd_: { <homework id>: true|false } and nothing else.
+            ".validate": "!$key.beginsWith('hwd_') || newData.hasChildren()",
+            "$item": { ".validate": "!$key.beginsWith('hwd_') || newData.isBoolean()" }
           }
         }
       },

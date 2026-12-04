@@ -9,7 +9,9 @@
 // hashes and personal data: keep it private and delete it after the cutover):
 //   canary.json          → import FIRST; then verify-login.mjs proves the hash settings work
 //   canary-logins.json   → the throwaway canary emails/passwords to check (verify-login --file)
-//   auth-import.json     → firebase auth:import auth-import.json --hash-algo=SHA256 --rounds=1
+//   auth-import.json     → ALL accounts. Never imported directly: auth-plan.mjs compares it with
+//                          what Firebase already has and writes to-import.json (only the missing
+//                          ones), which is the file passed to firebase auth:import.
 //   talkscape_v1.json    → Realtime Database console: import at /talkscape_v1
 //   report.md            → what was migrated and what needs attention
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
@@ -130,7 +132,30 @@ for (const [list, recs] of Object.entries(lists)) for (const r of recs) {
   tree[list][String(r.id)] = { ...cleanRecord(r), id: String(r.id) }
 }
 const dropped = [], teacherOnly = [], placed = { users: 0, private: 0, content: 0 }
+// Homework: the old app kept the teacher's statement and the learner's "done"
+// tick in the same list (hw_<id>), which the learner could rewrite. Now the
+// statements stay in hw_<id> (teacher-only writes) and the ticks move to
+// hwd_<id> = { [homeworkId]: true } (the only part the learner writes).
+const entries = []
+let hwDoneMoved = 0
+const validKey = k => typeof k === 'string' && k !== '' && !/[.#$[\]/]/.test(k)
 for (const [key, val] of Object.entries(node)) {
+  if (!key.startsWith('hw_') || !val || typeof val !== 'object') { entries.push([key, val]); continue }
+  const wasArray = Array.isArray(val)
+  const done = {}
+  const clean = Object.entries(val).map(([i, item]) => {
+    if (!item || typeof item !== 'object') return [i, item]
+    const { done: d, ...rest } = item
+    if (d === true) {
+      if (validKey(String(rest.id ?? ''))) { done[String(rest.id)] = true; hwDoneMoved++ }
+      else problem(`Tarefa de casa marcada como feita sem id válido em \`${key}\` (item ${i}): a marcação não será migrada; a aluna marca de novo.`)
+    }
+    return [i, rest]
+  })
+  entries.push([key, wasArray ? clean.map(([, v]) => v) : Object.fromEntries(clean)])
+  if (Object.keys(done).length) entries.push(['hwd_' + key.slice(3), { ...(node['hwd_' + key.slice(3)] || {}), ...done }])
+}
+for (const [key, val] of entries) {
   if (RECORD_LISTS.includes(key)) continue
   if (isDroppedKey(key)) { dropped.push(key.startsWith('pwd_') ? 'pwd_*' : key); continue }
   const path = pathForKey(key, ids)
@@ -176,6 +201,7 @@ note(`Contas para o Firebase Auth: ${users.length} (hash SHA-256 existente: ${ha
 if (shortPlain.length) note(`Senhas em texto puro com menos de 6 caracteres: ${shortPlain.join(', ')} (o canário de senha curta mostra se elas entram).`)
 note(`Perfis: ${Object.keys(tree.students).length} alunas particulares, ${Object.keys(tree.courseStudents).length} alunas de curso (campos de senha removidos).`)
 note(`Chaves movidas: ${placed.users} para users/ (visíveis à aluna), ${placed.private} para private/ (só professora), ${placed.content} para content/.`)
+note(`Tarefas de casa: ${hwDoneMoved} marcações de \"feita\" movidas para hwd_ (os enunciados ficam em hw_, só a professora altera).`)
 note(`Chaves só da professora no topo: ${uniq(teacherOnly).join(', ') || '—'}.`)
 note(`Chaves descartadas (senhas agora no Firebase Auth; idioma agora é por dispositivo): ${uniq(dropped).join(', ') || '—'}.`)
 

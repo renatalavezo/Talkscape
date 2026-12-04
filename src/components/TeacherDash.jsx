@@ -1391,7 +1391,7 @@ export default function TeacherDash({ t, lang, setLang, students, courseStudents
                       <button style={{ ...SD.btn(D.terra), fontSize: 12, padding: '9px 13px' }} onClick={() => {
                         if (!hwEn.trim()) return
                         const k = `hw_${selS.id}`
-                        upDb({ [k]: [...(db[k] || []), { id: `hw${Date.now()}`, en: hwEn.trim(), pt: hwPt.trim() || hwEn.trim(), due: hwDue, cat: hwCat, link: hwLink.trim() || null, done: false }] })
+                        upDb({ [k]: [...(db[k] || []), { id: `hw${Date.now()}`, en: hwEn.trim(), pt: hwPt.trim() || hwEn.trim(), due: hwDue, cat: hwCat, link: hwLink.trim() || null }] })
                         setHwEn(''); setHwPt(''); setHwDue(''); setHwLink('')
                       }}><Icon name="save" size={14} color="#fff" />{t.save}</button>
                     </div>

@@ -28,14 +28,16 @@ export const CONTENT_PREFIXES = ['jBase_', 'acts_']
 
 // Per-learner keys the learner may read. Prefix before `_<id>`.
 export const LEARNER_READABLE = [
-  'lv', 'jrn', 'jsd', 'jt', 'jew', 'hw', 'mat', 'fb', 'ig', 'in', 'avatar',
+  'lv', 'jrn', 'jsd', 'jt', 'jew', 'hw', 'hwd', 'mat', 'fb', 'ig', 'in', 'avatar',
   'seenTour', 'seenWelcome', 'hab', 'cal', 'resv', 'sd', 'pt', 'ex', 'pew',
   'actScore', 'cq', 'cjsd', 'chab', 'cjt',
 ]
 // ...and the subset the learner may also write (progress, habits, own choices).
+// Homework: hw_ holds the teacher's statements (learner reads, never writes);
+// hwd_ holds which ones the learner ticked as done ({ [homeworkId]: true }).
 export const LEARNER_WRITABLE = [
   'jsd', 'cjsd', 'hab', 'chab', 'resv', 'actScore', 'avatar',
-  'seenTour', 'seenWelcome', 'cq', 'hw', 'sd',
+  'seenTour', 'seenWelcome', 'cq', 'hwd', 'sd',
 ]
 // Per-learner keys only the teacher may see (diary, welcome drafts, ...).
 // Any per-learner key not listed above also defaults to private.
