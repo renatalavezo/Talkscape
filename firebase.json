@@ -83,6 +83,9 @@
           }
         ]
       }
+    ],
+    "predeploy": [
+      "node scripts/check-deploy-target.mjs"
     ]
   },
   "database": {

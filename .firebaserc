@@ -1,5 +1,6 @@
 {
   "projects": {
-    "default": "talkscape-by-renata"
+    "default": "talkscape-by-renata",
+    "ensaio": "talkscapensaio"
   }
 }

@@ -39,6 +39,8 @@ const check = async (name, fn) => {
     if (await skip.isVisible({ timeout: 3000 }).catch(() => false)) await skip.click()
   }
   const body = page => page.evaluate(() => document.body.innerText)
+  // Names the step in the failure message.
+  const step = async (label, p) => { try { return await p } catch (e) { throw new Error(`[${label}] ${e.message.split('\n')[0]}`) } }
 
   await check('learner signs in with migrated email + password and sees her area', async () => {
     const { ctx, page } = await fresh()
@@ -198,11 +200,11 @@ const check = async (name, fn) => {
     const q = 'Qual a diferença entre since e for? ' + Date.now()
     const s1 = await fresh()
     await studentLogin(s1.page, ACCOUNTS.dora.email, ACCOUNTS.dora.password)
-    await s1.page.getByText('Olá, Dora!').waitFor({ timeout: 15000 })
+    await step('aluna entrou', s1.page.getByText('Olá, Dora!').waitFor({ timeout: 15000 }))
     await s1.page.getByRole('button', { name: /Dúvidas/ }).first().click()
     await s1.page.getByPlaceholder(/Qual sua dúvida/).fill(q)
     await s1.page.getByRole('button', { name: /Enviar dúvida/ }).click()
-    await s1.page.getByText('Dúvida enviada!').waitFor({ timeout: 10000 })
+    await step('confirmação de envio', s1.page.getByText('Dúvida enviada!').waitFor({ timeout: 10000 }))
     await s1.page.waitForTimeout(1500)
     const cq = await dbAdmin('GET', `talkscape_v1/users/${D}/cq_${D}`)
     assert.ok(JSON.stringify(cq).includes(q), 'question not saved')
@@ -213,10 +215,14 @@ const check = async (name, fn) => {
     await t.page.getByLabel('Email').fill(ACCOUNTS.teacher.email)
     await t.page.getByLabel('Senha').fill(ACCOUNTS.teacher.password)
     await t.page.getByRole('button', { name: 'Entrar', exact: true }).click()
-    await t.page.getByText('Ana Teste').first().waitFor({ timeout: 15000 })
+    await step('professora entrou', t.page.getByText('Ana Teste').first().waitFor({ timeout: 15000 }))
     await t.page.getByRole('button', { name: /^Curso/ }).first().click()
-    await t.page.getByRole('button', { name: 'Dúvidas', exact: true }).first().click()
-    await t.page.getByText(q).waitFor({ timeout: 10000 })
+    // Dora's card (other tests may add course learners before her in the list)
+    const doraCard = t.page.locator('div')
+      .filter({ has: t.page.getByText('Dora Curso', { exact: true }) })
+      .filter({ has: t.page.getByRole('button', { name: 'Dúvidas', exact: true }) }).last()
+    await doraCard.getByRole('button', { name: 'Dúvidas', exact: true }).click()
+    await step('professora vê a dúvida', t.page.getByText(q).waitFor({ timeout: 10000 }))
     const box = t.page.getByPlaceholder('Escreva sua resposta...').last()
     await box.fill('Since = ponto de partida; for = duração.')
     await t.page.getByRole('button', { name: 'Responder' }).last().click()
@@ -224,7 +230,7 @@ const check = async (name, fn) => {
     const after = await dbAdmin('GET', `talkscape_v1/users/${D}/cq_${D}`)
     assert.ok(Object.values(after).some(x => x.text === q && x.answer), 'answer not saved')
     await t.ctx.close()
-    await s1.page.getByText('Since = ponto de partida; for = duração.').first().waitFor({ timeout: 10000 }) // realtime
+    await step('aluna vê a resposta em tempo real', s1.page.getByText('Since = ponto de partida; for = duração.').first().waitFor({ timeout: 10000 }))
     await s1.ctx.close()
   })
 

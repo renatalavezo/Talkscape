@@ -262,3 +262,20 @@ test('auth-plan: a plan with the same uid or email twice is refused; never write
   const bad = run('auth-plan.mjs', ex, join(out, 'auth-import.json'), 'public/to-import.json')
   assert.equal(bad.status, 1); assert.ok(!existsSync('public/to-import.json'))
 })
+
+test('rehearsal learners: stored like the old app, and their logins match what Firebase will check', () => {
+  const dir = tmp(), copy = join(dir, 'sub', 'copia.json')
+  const r = run('add-rehearsal-learners.mjs', FIXTURE, copy); assert.equal(r.status, 0, r.stderr)
+  const logins = read(join(dir, 'sub'), 'copia.logins.json')
+  const { out, r: p } = prepare(copy); assert.equal(p.status, 0, p.stdout)
+  const users = read(out, 'auth-import.json').users
+  for (const l of logins) {
+    const u = users.find(x => x.email === l.email)
+    assert.ok(u, `${l.typed} not migrated`)
+    assert.ok(firebaseAccepts(u, l.password), l.what)
+    assert.equal(loginIdToEmail(l.typed), l.email, `typing "${l.typed}" reaches the account`)
+  }
+  assert.ok(logins.some(l => l.password.length < 6) && logins.some(l => /[^\x00-\x7f]/.test(l.typed)))
+  assert.equal(run('add-rehearsal-learners.mjs', FIXTURE, 'public/x.json').status, 1)
+  assert.ok(!existsSync('public/x.json'))
+})

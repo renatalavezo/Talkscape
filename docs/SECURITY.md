@@ -41,8 +41,8 @@ Nada disso era validado pelo Firebase. **`VITE_TEACHER_PASS` não deve ser usada
 - **Quem tem email e usuário passa a entrar com o email** (o relatório da migração lista quem é).
 - **Cadastro público revela se um email já existe** ("Este email já está cadastrado"). É assim em qualquer cadastro do Firebase. Não revela nenhum outro dado.
 - **A aluna pode editar as próprias listas de dúvidas e tarefas de casa** (só as dela), inclusive o texto das tarefas que a professora passou. Não há limite de tamanho nos dados de progresso dela.
-- **Uma aluna desativada ainda consegue ler os próprios dados** (nível, feedback, tarefas) pela API, mas não o conteúdo do curso, e não consegue gravar nada.
-- **O cadastro público não confirma o email.** Alguém pode se cadastrar com o email de outra pessoa; o perfil fica inativo. Antes de ativar, confirme com a pessoa (por exemplo, pelo pagamento ou pelo WhatsApp).
+- **Decisão da Renata (dez/2026): uma aluna desativada continua podendo ler os próprios dados** (histórico, feedbacks, tarefas). Ela não acessa o conteúdo das jornadas nem grava nada. Coberto pelo teste `inactive learners…`.
+- **Decisão da Renata (dez/2026): o cadastro público continua sem confirmação de email.** Alguém pode se cadastrar com o email de outra pessoa, mas o perfil fica inativo até a professora confirmar a identidade e ativar manualmente.
 - **Os campos do cadastro público** (nome, telefone…) têm tipo e tamanho validados pelas regras, para que um cadastro malicioso não quebre o painel. O app também tolera perfis malformados.
 - **Idioma:** agora é preferência de cada aparelho.
 
@@ -137,7 +137,7 @@ Os testes offline (`npm run test:migration`) também comprovam, para cada caso e
 > - Mesmo assim, guarde o backup **fora** do projeto, por exemplo em `~/talkscape-backup/`, num disco criptografado.
 
 ### A. Antes (não afeta ninguém)
-1. **Ensaio obrigatório num projeto separado.**
+1. **Ensaio obrigatório num projeto separado** — roteiro passo a passo em `docs/ENSAIO.md` (projeto `talkscapensaio`).
    1. Crie um projeto Firebase novo (gratuito), por exemplo `talkscape-ensaio`.
    2. Ative o Realtime Database e o Email/Senha nele.
    3. Rode **todo** o bloco B lá, cronometrando:

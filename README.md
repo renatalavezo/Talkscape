@@ -32,3 +32,4 @@ End-to-end (Playwright): `tests/emulator/app.e2e.cjs` (app against the emulators
 - `docs/AUDIT.md`: architecture, data model, security findings, migration plan.
 - `docs/PWA.md`: manifest, service worker, caching, update and offline behaviour.
 - `docs/SECURITY.md`: authentication, roles, Security Rules, migration and rollback.
+- `docs/ENSAIO.md`: step-by-step rehearsal of the migration in the separate project `talkscapensaio` (`npm run build:ensaio`, `-P ensaio`).

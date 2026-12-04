@@ -14,7 +14,11 @@
     "migrate:verify-login": "node scripts/migration/verify-login.mjs",
     "test:migration": "node --test tests/migration/*.test.mjs",
     "migrate:auth-plan": "node scripts/migration/auth-plan.mjs",
-    "migrate:check-db": "node scripts/migration/check-db.mjs"
+    "migrate:check-db": "node scripts/migration/check-db.mjs",
+    "build:ensaio": "vite build --mode ensaio",
+    "preview:ensaio": "vite build --mode ensaio && vite preview",
+    "migrate:rehearsal-learners": "node scripts/migration/add-rehearsal-learners.mjs",
+    "migrate:probe-rules": "node scripts/migration/probe-rules.mjs"
   },
   "dependencies": {
     "firebase": "^10.12.2",

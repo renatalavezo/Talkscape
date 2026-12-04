@@ -1,4 +1,4 @@
-import { defineConfig } from 'vite'
+import { defineConfig, loadEnv } from 'vite'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
 
@@ -6,9 +6,26 @@ import { VitePWA } from 'vite-plugin-pwa'
 const THEME_COLOR = '#2D4A1D'      // deep botanical green
 const BACKGROUND_COLOR = '#F9F1E9' // warm cream
 
-export default defineConfig({
+// Which Firebase project this build talks to (production unless
+// VITE_FIREBASE_CONFIG says otherwise, e.g. `vite build --mode ensaio`).
+// Written to dist/deploy-target.json so `firebase deploy` can refuse to publish
+// a build to the wrong project (see scripts/check-deploy-target.mjs).
+const PRODUCTION_PROJECT = 'talkscape-by-renata'
+const deployTarget = mode => {
+  const env = { ...loadEnv(mode, process.cwd(), 'VITE_'), ...process.env }
+  const raw = env.VITE_FIREBASE_CONFIG
+  const projectId = raw ? JSON.parse(raw).projectId : PRODUCTION_PROJECT
+  const emulators = env.VITE_USE_EMULATORS === 'true'
+  return {
+    name: 'deploy-target',
+    generateBundle() { this.emitFile({ type: 'asset', fileName: 'deploy-target.json', source: JSON.stringify({ projectId, emulators }) + '\n' }) },
+  }
+}
+
+export default defineConfig(({ mode }) => ({
   plugins: [
     react(),
+    deployTarget(mode),
     VitePWA({
       // 'prompt': a new service worker waits until the user accepts the
       // "new version" toast (see src/pwa/PwaUpdatePrompt.jsx). Nothing reloads
@@ -71,4 +88,4 @@ export default defineConfig({
       devOptions: { enabled: false },
     }),
   ],
-})
+}))
