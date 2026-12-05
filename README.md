@@ -24,6 +24,7 @@ Access control is enforced by Firebase Authentication and `database.rules.json`.
 ```bash
 npm run test:migration  # offline tests of the migration scripts (hash conversion, canaries, re-runs)
 npm run test:rules      # Security Rules + lockdown rules in the Firebase emulators (needs firebase-tools + Java)
+npm run test:probe      # the published-rules probe against the emulators, with correct and deliberately broken rules
 npm run emulators       # local Auth + Database emulators; then: node tests/emulator/seed.mjs
 ```
 End-to-end (Playwright): `tests/emulator/app.e2e.cjs` (app against the emulators) and `tests/emulator/maintenance.e2e.cjs` (maintenance switch). Instructions are at the top of each file.
@@ -32,4 +33,4 @@ End-to-end (Playwright): `tests/emulator/app.e2e.cjs` (app against the emulators
 - `docs/AUDIT.md`: architecture, data model, security findings, migration plan.
 - `docs/PWA.md`: manifest, service worker, caching, update and offline behaviour.
 - `docs/SECURITY.md`: authentication, roles, Security Rules, migration and rollback.
-- `docs/ENSAIO.md`: step-by-step rehearsal of the migration in the separate project `talkscapensaio` (`npm run build:ensaio`, `-P ensaio`).
+- `docs/ENSAIO.md`: step-by-step rehearsal of the migration in the separate project `talkscapensaio` (`npm run build:ensaio`, `-P ensaio`). The real backup is only checked locally (`prepare.mjs --check-only`); the rehearsal project receives fictitious data and accounts only (`synthetic-export.mjs`).

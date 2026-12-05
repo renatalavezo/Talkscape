@@ -3,10 +3,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, writeFileSync, existsSync, rmSync, readdirSync, statSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { flatten } from '../../src/data/paths.js'
 import { usernameToEmail, canonicalUsername, loginIdToEmail, usernameProblem, USERNAME_EMAIL_DOMAIN } from '../../src/auth/loginId.js'
 import { webcrypto, randomBytes } from 'node:crypto'
@@ -263,23 +263,6 @@ test('auth-plan: a plan with the same uid or email twice is refused; never write
   assert.equal(bad.status, 1); assert.ok(!existsSync('public/to-import.json'))
 })
 
-test('rehearsal learners: stored like the old app, and their logins match what Firebase will check', () => {
-  const dir = tmp(), copy = join(dir, 'sub', 'copia.json')
-  const r = run('add-rehearsal-learners.mjs', FIXTURE, copy); assert.equal(r.status, 0, r.stderr)
-  const logins = read(join(dir, 'sub'), 'copia.logins.json')
-  const { out, r: p } = prepare(copy); assert.equal(p.status, 0, p.stdout)
-  const users = read(out, 'auth-import.json').users
-  for (const l of logins) {
-    const u = users.find(x => x.email === l.email)
-    assert.ok(u, `${l.typed} not migrated`)
-    assert.ok(firebaseAccepts(u, l.password), l.what)
-    assert.equal(loginIdToEmail(l.typed), l.email, `typing "${l.typed}" reaches the account`)
-  }
-  assert.ok(logins.some(l => l.password.length < 6) && logins.some(l => /[^\x00-\x7f]/.test(l.typed)))
-  assert.equal(run('add-rehearsal-learners.mjs', FIXTURE, 'public/x.json').status, 1)
-  assert.ok(!existsSync('public/x.json'))
-})
-
 test('homework: old "done" ticks move to hwd_, statements keep everything else', () => {
   const f = withExport(n => {
     const id = n.students[0].id
@@ -314,4 +297,249 @@ test('tools.mjs: count / same (key order ignored) / partial, and partial refuses
 
 test('teacher-role.json holds exactly the string "teacher"', () => {
   assert.equal(JSON.parse(readFileSync('scripts/migration/teacher-role.json', 'utf8')), 'teacher')
+})
+
+// ---------------------------------------------------------------------------
+// Local check of the real backup (--check-only), the profile, the synthetic
+// rehearsal data, and the guarantee that no script runs a Firebase operation.
+// ---------------------------------------------------------------------------
+import { classifyStoredPassword } from '../../scripts/migration/password-format.mjs'
+import { validateProfile, FAMILIES, SECTIONS, FAMILY_FIELDS } from '../../scripts/migration/profile-schema.mjs'
+import { JOURNEYS } from '../../src/constants/journeys.js'
+import { ownerOf } from '../../src/data/paths.js'
+
+const ROOT = resolve('.')
+const runIn = (cwd, script, ...args) => spawnSync('node', [join(ROOT, 'scripts/migration', script), ...args], { encoding: 'utf8', cwd })
+// Every value of the fixture that identifies someone or is secret (names, emails,
+// usernames, phones, passwords/hashes, ids, private texts).
+const sensitive = (() => {
+  const n = JSON.parse(readFileSync(FIXTURE, 'utf8')).talkscape_v1
+  const out = new Set([n.teacherPass, 'legacyBia', 'private teacher note', 'Great progress!', 'How do I say saudade?', 'Eva', 'eva@example.com'])
+  for (const r of [...n.students, ...n.courseStudents]) for (const f of ['id', 'name', 'email', 'username', 'phone', 'password']) if (r[f]) out.add(String(r[f]))
+  for (const [k, v] of Object.entries(n)) if (k.startsWith('pwd_')) out.add(v)
+  return [...out]
+})()
+const leaks = text => sensitive.filter(v => text.includes(v))
+const sha = f => createHash('sha256').update(readFileSync(f)).digest('hex')
+
+test('--check-only: reads the backup without changing it, writes no file, and shows no personal data', () => {
+  const dir = tmp(), backup = join(dir, 'backup.json')
+  writeFileSync(backup, readFileSync(FIXTURE))
+  const before = { hash: sha(backup), mtime: statSync(backup).mtimeMs }
+  const cwd = tmp()
+  const r = runIn(cwd, 'prepare.mjs', backup, '--check-only')
+  assert.equal(r.status, 0, r.stderr)
+  assert.equal(sha(backup), before.hash, 'backup content unchanged'); assert.equal(statSync(backup).mtimeMs, before.mtime, 'backup not rewritten')
+  assert.deepEqual(readdirSync(cwd), [], 'nothing written in the working folder (no migration-output/)')
+  assert.deepEqual(readdirSync(dir), ['backup.json'], 'nothing written next to the backup')
+  assert.deepEqual(leaks(r.stdout + r.stderr), [], 'no name, email, username, phone, id or password on screen')
+  assert.match(r.stdout, /3 particulares, 1 de curso/)
+  // with a pasta de saída: refused (check-only never writes migration files)
+  assert.equal(runIn(cwd, 'prepare.mjs', backup, join(cwd, 'out'), '--check-only').status, 2)
+  assert.deepEqual(readdirSync(cwd), [])
+})
+
+test('--check-only on a backup with problems: blocks and lists problem TYPES, never who', () => {
+  const f = withExport(n => {
+    n.students[1].username = 'bia@x'                     // username with @
+    n.students.push({ ...n.students[0], id: 'st_dup_1' }) // same email twice
+    n.courseStudents[0].password = 12345                  // not text: unknown format
+    delete n[`pwd_${n.courseStudents[0].id}`]
+  })
+  const cwd = tmp()
+  const r = runIn(cwd, 'prepare.mjs', f, '--check-only')
+  assert.equal(r.status, 1)
+  assert.match(r.stdout, /BLOQUEADO/)
+  assert.match(r.stdout, /1 × usuário com "@"/); assert.match(r.stdout, /mesmo email ou usuário em duas alunas/)
+  assert.match(r.stdout, /formato desconhecido: 1 × não é texto \(number\)/)
+  assert.deepEqual(leaks(r.stdout + r.stderr).filter(v => v !== '12345'), [])
+  assert.ok(!r.stdout.includes('st_dup_1') && !r.stdout.includes('bia@x'))
+  assert.deepEqual(readdirSync(cwd), [])
+})
+
+test('perfil.json: numbers only, under fixed names; nothing that identifies a learner', () => {
+  const dir = tmp(), perfil = join(dir, 'perfil.json')
+  const r = runIn(dir, 'prepare.mjs', resolve(FIXTURE), '--check-only', '--perfil', perfil)
+  assert.equal(r.status, 0, r.stderr)
+  assert.deepEqual(readdirSync(dir), ['perfil.json'], 'the profile is the only file written')
+  const raw = readFileSync(perfil, 'utf8'), p = JSON.parse(raw)
+  validateProfile(p)
+  assert.deepEqual(leaks(raw), [])
+  const walk = (v, path) => {
+    if (path === 'formato') return assert.equal(v, 'talkscape-perfil-v1')
+    if (v && typeof v === 'object') return Object.entries(v).forEach(([k, x]) => walk(x, path ? `${path}.${k}` : k))
+    assert.ok(Number.isInteger(v) && v >= 0, `${path} must be a count`)
+  }
+  walk(p, '')
+  const allowedNames = new Set(['formato', 'chaves', 'outrasChaves', ...Object.keys(SECTIONS), ...Object.values(SECTIONS).flat(), ...FAMILIES, ...FAMILY_FIELDS])
+  for (const name of raw.match(/"[^"]*"\s*:/g).map(m => m.slice(1, m.lastIndexOf('"')))) assert.ok(allowedNames.has(name), `unexpected name ${name}`)
+  // the profile refuses to overwrite the backup and to go into published folders
+  assert.equal(runIn(dir, 'prepare.mjs', resolve(FIXTURE), '--check-only', '--perfil', resolve(FIXTURE)).status, 1)
+  assert.equal(run('prepare.mjs', FIXTURE, '--check-only', '--perfil', 'public/perfil.json').status, 1)
+  assert.ok(!existsSync('public/perfil.json'))
+})
+
+test('password formats: every format the old app stored is accepted; ANY other is detected and blocks', () => {
+  const hex = createHash('sha256').update('x').digest('hex')
+  for (const v of [hex, 'abc12', '  com espaços  ', 'Ção ñé', 'tab\tdentro', '😀 emoji', 'z'.repeat(256), '"aspas"', 'Senha123'])
+    assert.notEqual(classifyStoredPassword(v).kind, 'unknown', JSON.stringify(v))
+  for (const v of [undefined, null, '']) assert.equal(classifyStoredPassword(v).kind, 'missing')
+  const notContemplated = [
+    12345, 0, true, false, {}, { hash: hex }, [hex], ['a'], '   ', '\t',
+    hex.toUpperCase(), hex.slice(0, 32), hex.slice(0, 40), hex + hex, 'A'.repeat(64),
+    Buffer.from(hex, 'hex').toString('base64'), Buffer.from(hex, 'hex').toString('base64url'),
+    '$2b$10$abcdefghijklmnopqrstuv', '$argon2id$v=19$m=65536', '$6$salt$hash', 'sha256:' + hex, 'pbkdf2$100000$x',
+    'linha\nquebrada', 'nul\u0000', 'x'.repeat(257),
+  ]
+  for (const v of notContemplated) assert.equal(classifyStoredPassword(v).kind, 'unknown', JSON.stringify(v))
+  assert.equal(classifyStoredPassword('textoPuro', { source: 'pwd' }).kind, 'unknown', 'pwd_ was only ever written as hex')
+  // Fuzz: whatever the value, the classifier answers, and 'hex'/'plain' only for what the old app could compare.
+  for (let i = 0; i < 20000; i++) {
+    const len = randomBytes(1)[0] % 300
+    const v = [() => randomBytes(len).toString('latin1'), () => randomBytes(len).toString('hex'), () => randomBytes(len % 64).toString('base64'), () => Number(randomBytes(4).readUInt32LE()), () => '$' + randomBytes(len % 30).toString('hex')][i % 5]()
+    const k = classifyStoredPassword(v).kind
+    assert.ok(['hex', 'plain', 'missing', 'unknown'].includes(k))
+    if (k === 'hex') assert.match(v, /^[0-9a-f]{64}$/)
+    if (k === 'plain') assert.ok(typeof v === 'string' && v.trim() && v.length <= 256 && !/[\u0000-\u0008\u000a-\u001f\u007f]/.test(v) && !/^[0-9a-fA-F]{32,}$/.test(v.trim()), JSON.stringify(v))
+  }
+  // prepare blocks on each of them (no import file written), both in the record and in pwd_
+  for (const v of [12345, hex.toUpperCase(), '$2b$10$abcdefghijklmnopqrstuv', '   ']) {
+    const { out, r } = prepare(withExport(n => { n.students[0].password = v }))
+    assert.equal(r.status, 1, JSON.stringify(v)); assert.ok(!existsSync(join(out, 'auth-import.json')))
+    assert.match(readFileSync(join(out, 'report.md'), 'utf8'), /formato que o app antigo não gravava/)
+  }
+  const { r } = prepare(withExport(n => { n[`pwd_${n.courseStudents[0].id}`] = 'texto puro em pwd' }))
+  assert.equal(r.status, 1)
+})
+
+const syn = (perfil, dir = tmp()) => { const out = join(dir, 'ficticio.json'); return { dir, out, r: run('synthetic-export.mjs', out, ...(perfil ? ['--perfil', perfil] : [])) } }
+
+test('synthetic export: refuses anything but a numbers-only profile (a backup is never read)', () => {
+  const dir = tmp()
+  for (const bad of [FIXTURE, withExport(() => {})]) {
+    const { out, r } = syn(bad, dir)
+    assert.equal(r.status, 1, bad); assert.match(r.stderr, /não é um perfil válido|grande demais/); assert.ok(!existsSync(out))
+  }
+  const good = JSON.parse(readFileSync(join((() => { const d = tmp(); runIn(d, 'prepare.mjs', resolve(FIXTURE), '--check-only', '--perfil', join(d, 'p.json')); return d })(), 'p.json'), 'utf8'))
+  const variants = [
+    { ...good, nome: 'Ana Teste' },                                   // extra field
+    { ...good, alunas: { ...good.alunas, particulares: 'três' } },    // text instead of a number
+    { ...good, alunas: { ...good.alunas, particulares: -1 } },        // negative
+    { ...good, chaves: { ...good.chaves, st_1700000000000_ab12: good.chaves.lv } }, // a key named after an id
+    { ...good, formato: 'outro' },
+  ]
+  for (const v of variants) {
+    const f = join(dir, 'perfil-ruim.json'); writeFileSync(f, JSON.stringify(v))
+    const { out, r } = syn(f, dir); assert.equal(r.status, 1, JSON.stringify(v).slice(0, 80)); assert.ok(!existsSync(out))
+  }
+  const big = join(dir, 'grande.json'); writeFileSync(big, JSON.stringify({ ...good, x: 'y'.repeat(70000) }))
+  assert.match(syn(big, dir).r.stderr, /grande demais/)
+  // Static: the generator reads exactly one file (the profile) and runs nothing.
+  const src = readFileSync('scripts/migration/synthetic-export.mjs', 'utf8')
+  assert.deepEqual(src.match(/readFileSync\([^)]*\)/g), ['readFileSync(perfilPath, \'utf8\')'])
+  assert.ok(!/child_process|fetch\(|readdirSync|createReadStream/.test(src))
+})
+
+test('synthetic export: fictitious data only, every old password format, valid relations, migrates cleanly', () => {
+  const pdir = tmp(), perfil = join(pdir, 'p.json')
+  runIn(pdir, 'prepare.mjs', resolve(FIXTURE), '--check-only', '--perfil', perfil)
+  for (const p of [perfil, null]) {
+    const { dir, out, r } = syn(p)
+    assert.equal(r.status, 0, r.stderr)
+    const raw = readFileSync(out, 'utf8'), node = JSON.parse(raw).talkscape_v1
+    assert.deepEqual(leaks(raw), [], 'nothing from the real data')
+    const emails = [...raw.matchAll(/"(?:email)": "([^"]+)"/g)].map(m => m[1])
+    assert.ok(emails.length && emails.every(e => e.endsWith('@example.com')), 'emails deliver to nobody')
+    // every format of the old app is present
+    const recs = [...node.students, ...node.courseStudents]
+    const kinds = new Set(recs.map(x => classifyStoredPassword(node[`pwd_${x.id}`] || x.password, { source: node[`pwd_${x.id}`] ? 'pwd' : 'password' }).kind))
+    assert.ok(kinds.has('hex') && kinds.has('plain') && !kinds.has('unknown'))
+    assert.ok(recs.some(x => node[`pwd_${x.id}`]), 'a changed password')
+    assert.ok(recs.some(x => x.username && x.username !== x.username.normalize('NFC')), 'a decomposed-Unicode username')
+    // relations
+    const ids = recs.map(x => x.id)
+    assert.equal(new Set(ids).size, ids.length, 'unique ids')
+    for (const k of Object.keys(node)) if (/^(lv|jrn|jsd|hw|fb|cq|cjsd|diary|jt|actScore|hab|chab|mat|cal|resv|avatar|seenTour|ig|in|welcome|cjrn)_/.test(k) && k !== 'cal_global') assert.ok(ownerOf(k, ids), `${k} has an owner`)
+    const journeyIds = JOURNEYS.map(j => j.id), taskIds = new Set(JOURNEYS.flatMap(j => j.weeks.flatMap(w => w.tasks.map(t => t.id))))
+    for (const [k, v] of Object.entries(node)) {
+      if (/^(jrn|cjrn)_/.test(k)) assert.ok(journeyIds.includes(v), k)
+      if (/^c?jsd_/.test(k)) for (const t of Object.keys(v)) assert.ok(taskIds.has(t), `${k}: ${t}`)
+      if (k.startsWith('hw_')) assert.equal(new Set(v.map(h => h.id)).size, v.length, `${k}: unique homework ids`)
+      if (k.startsWith('acts_')) assert.ok(taskIds.has(k.split('_').slice(3).join('_')), k)
+    }
+    for (const pay of node.payments) assert.ok(ids.includes(pay.sid), 'payment → existing learner')
+    for (const x of node.courseStudents) assert.ok(journeyIds.includes(x.jid))
+    // migrates without blocking; ticks point at existing statements
+    const { out: mout, r: pr } = prepare(out); assert.equal(pr.status, 0, pr.stdout)
+    const tree = read(mout, 'talkscape_v1.json')
+    for (const [id, keys] of Object.entries(tree.users)) {
+      const hw = keys[`hw_${id}`], hwd = keys[`hwd_${id}`]
+      if (hwd) for (const h of Object.keys(hwd)) assert.ok(hw.some(x => x.id === h), `${id}: tick for an existing homework`)
+    }
+    // the rehearsal learners: all three profiles, and their logins match what Firebase will check
+    const logins = read(dir, 'ficticio.logins.json'), users = read(mout, 'auth-import.json').users
+    assert.deepEqual([...new Set(logins.map(l => l.role))].sort(), ['ativa', 'curso', 'inativa'])
+    for (const l of logins) {
+      const u = users.find(x => x.localId === l.id)
+      assert.ok(u && firebaseAccepts(u, l.password), l.what)
+      assert.equal(loginIdToEmail(l.typed), u.email, `typing "${l.typed}" reaches the account`)
+    }
+    assert.ok(logins.some(l => l.password.trim().length < 6) && logins.some(l => /[^\x00-\x7f]/.test(l.typed)))
+    assert.ok(!existsSync(join(dir, '..', 'public')))
+  }
+})
+
+test('synthetic export: sizes follow the profile (counts exact, items and bytes within 2×)', () => {
+  const fam = (chaves, itensP50, itensMax, bytesP50, bytesMax) => ({ chaves, itensP50, itensMax, bytesP50, bytesMax })
+  const P = { formato: 'talkscape-perfil-v1',
+    alunas: { particulares: 60, curso: 25, inativas: 8, soUsuario: 20, usuarioEEmail: 10, soEmail: 55, usuarioNaoAscii: 4, semLogin: 0 },
+    senhas: { hex: 70, textoPuro: 12, textoPuroCurta: 3, trocadas: 9, semSenha: 3, desconhecidas: 0 },
+    tarefas: { itens: 240, feitas: 90 },
+    chaves: { lv: fam(55, 0, 0, 4, 4), jsd: fam(50, 12, 80, 200, 1400), hw: fam(55, 4, 15, 400, 1900), fb: fam(40, 0, 0, 300, 2000), cq: fam(20, 3, 12, 300, 1500), diary: fam(45, 6, 40, 900, 7000), actScore: fam(300, 0, 0, 2, 3), hab: fam(40, 20, 120, 800, 5000), payments: fam(1, 300, 300, 40000, 40000), acts: fam(40, 4, 8, 700, 1600) },
+    outrasChaves: 0 }
+  const d = tmp(), pf = join(d, 'p.json'); writeFileSync(pf, JSON.stringify(P))
+  const { out, r } = syn(pf); assert.equal(r.status, 0, r.stderr)
+  const p2 = join(d, 'p2.json'); assert.equal(runIn(d, 'prepare.mjs', out, '--check-only', '--perfil', p2).status, 0)
+  const Q = JSON.parse(readFileSync(p2, 'utf8'))
+  assert.deepEqual(Q.alunas, P.alunas); assert.deepEqual(Q.senhas, P.senhas); assert.equal(Q.tarefas.feitas, P.tarefas.feitas)
+  assert.ok(Math.abs(Q.tarefas.itens - P.tarefas.itens) <= P.tarefas.itens * 0.25)
+  const within2 = (a, b, what) => assert.ok(b <= Math.max(2 * a, a + 40) && b >= a / 2, `${what}: ${a} → ${b}`)
+  for (const [f, v] of Object.entries(P.chaves)) {
+    const w = Q.chaves[f]; assert.ok(w, f)
+    assert.equal(w.chaves, v.chaves, `${f}: keys`); assert.equal(w.itensMax, v.itensMax, `${f}: max items`); assert.equal(w.itensP50, v.itensP50, `${f}: median items`)
+    within2(v.bytesP50, w.bytesP50, `${f} bytes p50`); within2(v.bytesMax, w.bytesMax, `${f} bytes max`)
+  }
+})
+
+test('no script runs firebase, deploys, imports or writes to a database by itself', () => {
+  const dirs = ['scripts/migration', 'scripts']
+  const files = dirs.flatMap(d => readdirSync(d).filter(f => /\.(mjs|js|cjs)$/.test(f)).map(f => join(d, f)))
+  for (const f of files) {
+    const code = readFileSync(f, 'utf8').split('\n').filter(l => !/^\s*\/\//.test(l)).join('\n')
+    // only `git check-ignore`/`git rev-parse` may be run as a program (prepare.mjs)
+    for (const m of code.matchAll(/\b(execFileSync|execSync|spawnSync|spawn|exec|execFile|fork)\(([^,)]*)/g)) assert.equal(m[2].trim(), "'git'", `${f}: runs ${m[2]}`)
+    assert.ok(!/firebase\s+(deploy|database:|auth:)|database:set|auth:import|firebase-admin|firebase-tools/.test(code), `${f} mentions a Firebase operation in code`)
+  }
+  // Offline scripts make no network request at all.
+  for (const f of ['prepare.mjs', 'synthetic-export.mjs', 'auth-plan.mjs', 'check-db.mjs', 'tools.mjs', 'password-format.mjs', 'profile-schema.mjs'])
+    assert.ok(!/fetch\(|https?\.request|node:https?'|node:net'/.test(readFileSync(join('scripts/migration', f), 'utf8')), f)
+  // The two network scripts need the project to be named explicitly: no built-in key or URL.
+  for (const f of ['verify-login.mjs', 'probe-rules.mjs']) assert.ok(!/AIza[0-9A-Za-z_-]{20,}|firebaseio\.com\//.test(readFileSync(join('scripts/migration', f), 'utf8')), `${f} has a built-in project`)
+})
+
+test('probe-rules and verify-login stop before any request when the project is not the one named', () => {
+  const env = (extra) => ({ ...process.env, FIREBASE_AUTH_EMULATOR_HOST: '', ...extra })
+  const probe = (extra, ...a) => spawnSync('node', ['scripts/migration/probe-rules.mjs', 'x', 'y', 'z', ...a], { encoding: 'utf8', env: env(extra) })
+  const ENSAIO_KEY = JSON.parse(readFileSync('.env.ensaio', 'utf8').match(/^VITE_FIREBASE_CONFIG=(.*)$/m)[1]).apiKey
+  let r = probe({ FIREBASE_API_KEY: ENSAIO_KEY, DATABASE_URL: 'https://talkscape-by-renata-default-rtdb.firebaseio.com' }, '--ensaio')
+  assert.equal(r.status, 2); assert.match(r.stderr, /PARADO.*só roda no projeto talkscapensaio/)
+  r = probe({ FIREBASE_API_KEY: 'AIzaOutraChave', DATABASE_URL: 'https://talkscapensaio-default-rtdb.firebaseio.com' }, '--ensaio')
+  assert.equal(r.status, 2); assert.match(r.stderr, /exige a chave web do talkscapensaio/)
+  r = probe({ FIREBASE_API_KEY: ENSAIO_KEY, DATABASE_URL: 'https://talkscapensaio-default-rtdb.europe-west1.firebasedatabase.app' }, '--ensaio')
+  assert.equal(r.status, 2); assert.match(r.stderr, /diferente da de .env.ensaio/)
+  r = probe({ FIREBASE_API_KEY: ENSAIO_KEY, DATABASE_URL: 'https://exemplo.com/banco' }); assert.equal(r.status, 2); assert.match(r.stderr, /não reconheço o banco/)
+  r = probe({ FIREBASE_API_KEY: ENSAIO_KEY, DATABASE_URL: 'http://127.0.0.1:9000?ns=talkscapensaio-default-rtdb' }); assert.equal(r.status, 2); assert.match(r.stderr, /emulador/)
+  r = probe({ FIREBASE_API_KEY: '', DATABASE_URL: '' }); assert.equal(r.status, 2)
+  const v = spawnSync('node', ['scripts/migration/verify-login.mjs', 'a@example.com', 'x'], { encoding: 'utf8', env: env({ FIREBASE_API_KEY: '' }) })
+  assert.equal(v.status, 2); assert.match(v.stderr, /Defina FIREBASE_API_KEY/)
 })

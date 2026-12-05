@@ -1,12 +1,24 @@
 # Ensaio da migração — projeto `talkscapensaio`
 
-Este roteiro executa a migração inteira num projeto Firebase **separado**: `talkscapensaio`, apelido `ensaio` em `.firebaserc`. A produção (`talkscape-by-renata`) só é tocada no passo 1, e só para **ler** (exportar).
+Este roteiro executa a migração inteira num projeto Firebase **separado**: `talkscapensaio`, apelido `ensaio` em `.firebaserc`.
+
+**O ensaio não usa nenhum dado real nem nenhuma credencial real de aluna.** Ele tem duas partes:
+- **Parte local, no seu computador (passo 1):** o backup real da produção é verificado com `prepare.mjs --check-only`. Esse comando só **lê** o backup. Ele não grava nenhum arquivo de migração e mostra só contagens e tipos de problema, sem nomes. O único arquivo que ele pode gravar é o `perfil.json`, que contém **apenas números** (quantas alunas, quantas senhas de cada formato, tamanhos aproximados).
+- **Parte no Firebase de ensaio (passos 2 em diante):** o projeto recebe um export **fictício**, gerado a partir do `perfil.json`. Os nomes são inventados, os emails são `@example.com` (que não entregam nada a ninguém) e as senhas são criadas pelo gerador.
+  - Como nenhuma conta real existe no ensaio, ninguém consegue entrar nele com as credenciais antigas, mesmo com o Hosting público.
+  - As senhas fictícias são gravadas exatamente como o app antigo gravava, uma de cada formato que ele usava. Assim, o ensaio prova a conversão dos hashes sem precisar das senhas reais.
+  - O que só a produção pode provar (as senhas **reais** funcionando no login) continua coberto na própria janela, **antes de reabrir**: pelos canários (passo B5) e pela aluna `canario.teste` (passo B10).
 
 > **Regras do ensaio**
 > - Todo comando `firebase` aqui leva **`-P ensaio`**. Se esquecer o `-P`, o comando vai para a **produção** (o projeto padrão de `.firebaserc`). Por isso, leia cada comando antes de apertar Enter.
-> - **Proteção contra engano:** um build de ensaio não pode ser publicado na produção, nem o contrário. `scripts/check-deploy-target.mjs` recusa o deploy.
-> - Os arquivos de trabalho ficam na pasta **`talkscapensaio-arquivos`**, dentro da sua pasta pessoal e **fora** do projeto. O nome repete o do projeto de propósito, para não existir um segundo nome parecido. Eles contêm dados pessoais e hashes de senha (veja "Cuidados com os dados pessoais", no passo 3).
-> - O projeto de ensaio vai receber uma **cópia completa** dos dados das alunas. Deixe só você com acesso a ele e apague-o no fim (passo 14).
+> - **Proteção contra engano:**
+>   - um build de ensaio não pode ser publicado na produção, nem o contrário (`scripts/check-deploy-target.mjs` recusa o deploy);
+>   - a sonda de regras com `--ensaio` confere a chave, o banco e o projeto antes de qualquer gravação, e para se não forem do `talkscapensaio`;
+>   - os scripts de login não têm projeto padrão: exigem `FIREBASE_API_KEY`.
+> - **Nenhum script executa `firebase deploy`, `database:set`, `auth:import` nem qualquer outra operação sozinho.** Todos esses comandos estão escritos aqui, para você executar. Um teste automático (`npm run test:migration`) garante isso.
+> - Duas pastas, **fora** do projeto e fora de pastas sincronizadas (OneDrive, Dropbox, iCloud, Google Drive):
+>   - `talkscape-backup` (variável `$B`): o backup **real**. Ele nunca vai para a pasta do ensaio nem para o Firebase de ensaio.
+>   - `talkscapensaio-arquivos` (variável `$W`): o perfil e os arquivos **fictícios** do ensaio.
 
 Anote o resultado de cada passo. Os passos marcados com 📋 produzem uma saída que você deve me mandar (veja "O que me mandar", no fim).
 
@@ -17,7 +29,7 @@ Os comandos funcionam nos dois shells:
 - **Windows PowerShell 5.1 ou PowerShell 7.**
 
 Quando um comando é **igual nos dois**, ele aparece uma vez só, num bloco sem rótulo. Isso é possível porque os comandos seguem 4 regras:
-1. Usam as variáveis `$W` (pasta de trabalho) e `$TEACHER_UID` (UID da professora). Os dois shells expandem `"$W/out/arquivo.json"` do mesmo jeito, e o Windows aceita `/` em caminhos.
+1. Usam as variáveis `$B` (pasta do backup real), `$W` (pasta do ensaio) e `$TEACHER_UID` (UID da professora). Os dois shells expandem `"$W/out/arquivo.json"` do mesmo jeito, e o Windows aceita `/` em caminhos.
 2. Todo caminho fica **entre aspas duplas**, porque a pasta pessoal pode ter espaço no nome.
 3. Os scripts são chamados com **`node scripts/migration/….mjs`**, e não com `npm run … --`. No PowerShell, o `--` pode ser engolido antes de chegar ao npm, e aí `--file` vira uma opção do próprio npm.
 4. Listas com vírgula ficam entre aspas (`--only "hosting,database"`). No PowerShell, uma vírgula fora de aspas cria uma lista e quebra o argumento.
@@ -42,65 +54,84 @@ Quando os dois shells precisam de comandos diferentes, eles aparecem lado a lado
 
    **Bash**
    ```bash
+   B="$HOME/talkscape-backup"
    W="$HOME/talkscapensaio-arquivos"
-   mkdir -p "$W"
+   mkdir -p "$B" "$W"
    export FIREBASE_API_KEY=AIzaSyAI_TF67jqOlUoc2W2jiHJecVnPj0qXJBQ
    export DATABASE_URL=https://talkscapensaio-default-rtdb.firebaseio.com
    ```
    **PowerShell**
    ```powershell
+   $B = "$HOME/talkscape-backup"
    $W = "$HOME/talkscapensaio-arquivos"
-   New-Item -ItemType Directory -Force -Path $W | Out-Null
+   New-Item -ItemType Directory -Force -Path $B, $W | Out-Null
    $env:FIREBASE_API_KEY = "AIzaSyAI_TF67jqOlUoc2W2jiHJecVnPj0qXJBQ"
    $env:DATABASE_URL = "https://talkscapensaio-default-rtdb.firebaseio.com"
    ```
    - São a chave web pública e a URL do banco **do ensaio**. Use a URL que você copiou no item 1.
    - Não use `~` nos caminhos: o PowerShell não expande `~` quando passa o caminho para o `node` ou o `firebase`. Por isso o roteiro usa `$HOME` e `$W`.
-   - **No Windows**, confira que `$HOME` **não** está dentro do OneDrive. Rode `echo $W` para ver o caminho. Se aparecer `OneDrive`, escolha uma pasta fora dele, por exemplo `$W = "C:/talkscapensaio-arquivos"`.
+   - **No Windows**, confira que `$HOME` **não** está dentro do OneDrive. Rode `echo $B` e `echo $W` para ver os caminhos. Se aparecer `OneDrive`, escolha pastas fora dele, por exemplo `$B = "C:/talkscape-backup"`.
 
-## 1. Exportar a produção (somente leitura)
-Console do **`talkscape-by-renata`** → *Realtime Database* → ⋮ → **Export JSON**.
+## 1. Verificar o backup real, só no seu computador 📋
+1. Exporte a produção (somente leitura): Console do **`talkscape-by-renata`** → *Realtime Database* → ⋮ → **Export JSON**. O navegador salva o arquivo em *Downloads*. **Mova-o** (não copie) para a pasta `$B`, com o nome `backup-ensaio.json`; o caminho completo aparece com `echo "$B/backup-ensaio.json"`.
 
-O navegador salva o arquivo em *Downloads*. **Mova-o** (não copie) para a pasta de trabalho, com o nome `producao.json`. O caminho completo aparece com `echo "$W/producao.json"`.
+   Isso não altera nada na produção.
+2. Verifique o backup e gere o perfil:
+   ```
+   node scripts/migration/prepare.mjs "$B/backup-ensaio.json" --check-only --perfil "$W/perfil.json"
+   ```
+   - O backup só é **lido**. Nenhum arquivo de migração é gravado: nem `auth-import.json`, nem `talkscape_v1.json`, nem `report.md`.
+   - A saída na tela tem só contagens e tipos de problema, sem nenhum nome, email, usuário, id ou senha. Mande-me essa saída inteira.
+   - O perfil é o **único** arquivo gravado, e só tem números (quantas alunas, quantas senhas de cada formato, quantas chaves e de que tamanho aproximado). Você pode abrir e conferir.
+   - **Formatos de senha:** o comando reconhece exatamente os formatos que o app antigo gravava (hash SHA-256 em hexadecimal, texto puro, senha trocada em `pwd_`, sem senha). Qualquer outro formato aparece como "formato desconhecido" e **bloqueia** a migração.
+3. Se a saída disser **BLOQUEADO**, a migração real pararia com esses dados. Para ver **quem** tem cada problema, rode o `prepare` normal **no seu computador**, com saída na pasta do backup, e leia o `report.md` lá:
+   ```
+   node scripts/migration/prepare.mjs "$B/backup-ensaio.json" "$B/verificacao"
+   ```
+   Corrija no app atual o que for preciso. Esse relatório tem nomes: não me mande.
 
-Isso não altera nada na produção.
+O backup real termina aqui. **Ele não vai para a pasta `$W` nem para o Firebase de ensaio.**
 
-## 2. Alunas de ensaio com senhas conhecidas (na cópia)
+## 2. Gerar os dados fictícios
 ```
-node scripts/migration/add-rehearsal-learners.mjs "$W/producao.json" "$W/antigo.json"
+node scripts/migration/synthetic-export.mjs "$W/antigo.json" --perfil "$W/perfil.json"
 ```
-O script adiciona 5 alunas no formato do app antigo, cada uma testando um caso:
+O gerador lê **só** o `perfil.json`.
+- Ele valida o perfil contra um esquema fixo (nomes predefinidos e números inteiros) e recusa qualquer outro arquivo, inclusive um backup.
+- Ele grava, todos fictícios:
+  - `antigo.json`: o export no formato do app antigo;
+  - `antigo.logins.json`: logins e senhas das alunas de ensaio;
+  - `antigo.todas.logins.json`: logins e senhas de todas as alunas geradas.
 
-| Aluna | Caso |
-|---|---|
-| `canario.teste` | senha de 5 caracteres |
-| `joão.teste` | usuário com acento |
-| `legado.teste` | senha antiga em texto puro |
-| `ensaio.email` | login por email (`…@example.com`, que não entrega nada a ninguém) |
-| `ensaio.curso` | aluna do curso |
+As alunas de ensaio, uma para cada caso:
 
-As senhas aparecem na tela e ficam em `antigo.logins.json`, na pasta de trabalho.
+| Aluna | Perfil | Caso |
+|---|---|---|
+| `canario.teste` | ativa | senha de 5 caracteres |
+| `joão.teste` | ativa | usuário com acento |
+| `josé.nfd` | ativa | usuário gravado em Unicode decomposto (digitado normalmente) |
+| `legado.teste` | ativa | senha antiga em texto puro, com espaços |
+| `ensaio.email` (entra pelo email `ensaio.email.…@example.com`) | ativa | email e usuário; senha trocada (`pwd_`) |
+| `ensaio.inativa.…@example.com` | **inativa** | aluna desativada |
+| `ensaio.curso.…@example.com` | **curso** | aluna do curso |
 
-O arquivo `producao.json` não é mais usado depois deste passo.
+Além delas, o gerador cria alunas fictícias até atingir as quantidades do perfil, com os mesmos formatos de senha e tamanhos aproximados de dados. Todas as relações são válidas: cada dado pertence a uma aluna existente, as marcações de tarefa apontam para tarefas existentes, os pagamentos apontam para alunas existentes e as jornadas existem no app.
 
-## 3. Montar a "produção antiga" no ensaio
-
-O projeto `talkscapensaio` está vazio. Aqui ele recebe a cópia `antigo.json`, que fica **igual à produção no dia da janela**: dados no formato antigo, banco travado e site em manutenção. É desse estado que o bloco B parte.
-
-**A ordem importa:** primeiro trave, depois carregue. Assim os dados copiados nunca ficam acessíveis, nem por um instante.
+## 3. Montar a "produção antiga" fictícia no ensaio
+O projeto `talkscapensaio` está vazio. Aqui ele recebe o `antigo.json` e fica como a produção estará no dia da janela: dados no formato antigo, banco travado e site em manutenção. A ordem (primeiro travar, depois carregar) é a mesma da produção.
 
 1. Publique o bloqueio (`database.rules.lockdown.json`, nega tudo a todos) e a página de manutenção no ensaio:
    ```
    firebase deploy --only "hosting,database" --config firebase.maintenance.json -P ensaio
    ```
    Confira no Console do **`talkscapensaio`** → *Realtime Database → Regras* que aparece `".read": false` e `".write": false`.
-2. Carregue a cópia:
+2. Carregue os dados fictícios:
    ```
    firebase database:set / "$W/antigo.json" -P ensaio
    ```
    - O CLI pergunta se pode sobrescrever: **confira que a pergunta cita `talkscapensaio`** e responda `y`.
    - O CLI grava com o seu login de administrador, que não passa pelas regras. Por isso o bloqueio não impede a carga.
-3. Confira que o banco do ensaio ficou igual à cópia:
+3. Confira que o banco do ensaio ficou igual ao arquivo:
    ```
    firebase database:get / -o "$W/carregado.json" -P ensaio
    ```
@@ -110,24 +141,7 @@ O projeto `talkscapensaio` está vazio. Aqui ele recebe a cópia `antigo.json`, 
    ```
    node scripts/migration/tools.mjs count "$W/carregado.json"
    ```
-   O primeiro precisa responder `IGUAIS`. O segundo mostra quantas alunas foram carregadas (devem ser as da produção mais as 5 de ensaio).
-
-### Cuidados com os dados pessoais copiados
-A cópia é **completa**. Ela tem nomes, emails, telefones, pagamentos, notas da professora, hashes de senha, senhas antigas em **texto puro** e o campo `teacherPass` (a senha antiga da professora, também em texto puro).
-
-- **Por que uma cópia completa, e não anonimizada:** o ensaio precisa provar que os hashes **reais** funcionam no login e que os dados reais passam pelo `prepare.mjs` sem bloqueio. Uma versão anonimizada não provaria isso. (Não existe script de anonimização no projeto.)
-- **Onde guardar:** só na pasta de trabalho.
-  - Nunca dentro do projeto.
-  - Nunca numa pasta sincronizada (OneDrive, Dropbox, iCloud, Google Drive).
-  - Nunca anexada a email ou mensagem.
-  - De preferência, num disco criptografado (BitLocker no Windows, FileVault no macOS).
-- **Nunca publique no ensaio** as regras antigas (abertas) nem o app antigo. Só publique o que este roteiro manda.
-- **`teacherPass` some na migração:** o `prepare.mjs` descarta esse campo, e o `check-db` confirma que não sobrou nenhuma senha no banco. Mas ele continua em `producao.json`, `antigo.json`, `carregado.json` e `backup.json` até a limpeza (passo 14).
-- **Contas no Authentication do ensaio:** elas recebem os emails reais das alunas.
-  - Não use *Users → Redefinir senha* nem "Esqueci minha senha" com contas de alunas reais no ensaio: o Firebase do ensaio mandaria um email de verdade para elas.
-  - Teste só com as alunas de ensaio (`…@example.com` e usuários).
-- **Hosting do ensaio** (passo 12): o app fica público em `talkscapensaio.web.app`, com as regras definitivas, durante o teste. Faça esse passo e a limpeza no mesmo dia.
-- **O que me mandar:** só contagens e resultados (veja o fim). Nunca nomes, emails, ids, arquivos `.json` ou senhas.
+   O primeiro precisa responder `IGUAIS`. O segundo mostra as contagens geradas.
 
 A partir daqui, siga o bloco **B** de `docs/SECURITY.md` §5. Os comandos abaixo são os mesmos, já com `-P ensaio`. **Marque o horário de início.**
 
@@ -145,12 +159,7 @@ O resultado precisa mostrar as mesmas contagens do passo 3, e `(formato antigo)`
 ```
 node scripts/migration/prepare.mjs "$W/backup.json" "$W/out"
 ```
-Leia `out/report.md`, na pasta de trabalho.
-
-**Não me mande o arquivo inteiro**: ele tem nomes e emails das alunas. Mande só:
-- a seção **Resumo**, que só tem contagens;
-- o título de cada outra seção com o número entre parênteses, por exemplo `Precisa de atenção (2)`;
-- para cada item de "Precisa de atenção", **o tipo do problema, sem o nome**.
+Mande-me o `out/report.md`, da pasta de trabalho. Como os dados são fictícios, ele pode ir inteiro.
 
 ## 6. (B4) Conta da professora no ensaio
 *Authentication → Users → Add user* com o seu email e uma senha forte. **Copie o UID** e guarde-o numa variável:
@@ -202,10 +211,14 @@ Três arquivos entram neste passo. Os nomes vêm do código (`prepare.mjs` e `au
    ```
    firebase auth:import "$W/out/to-import.json" --hash-algo=SHA256 --rounds=1 -P ensaio
    ```
-3. Confira as alunas de ensaio:
+3. Confira as alunas de ensaio e, depois, todas as geradas:
    ```
    node scripts/migration/verify-login.mjs --file "$W/antigo.logins.json"
    ```
+   ```
+   node scripts/migration/verify-login.mjs --file "$W/antigo.todas.logins.json"
+   ```
+   Todas precisam responder OK, com "projeto talkscapensaio". As contas sem senha salva não aparecem nesses arquivos: elas ficam listadas no relatório, como na produção.
 
 ## 9. (B7) Dados e papel
 ```
@@ -236,32 +249,37 @@ O resultado esperado é "Importação completa" (o `to-import.json` regravado fi
    ```
    firebase deploy --only database -P ensaio
    ```
-2. **Sonde as regras publicadas** como aluna (só leitura; as gravações reenviam o valor que já existe).
-   - A senha de `legado.teste` está em `antigo.logins.json`.
-   - O id de `canario.teste` é o `localId` dela em `out/auth-import.json`, ou aparece no Console (*Data → talkscape_v1 → users*): começa com `st_` e termina com `_ens1`.
+2. **Sonde as regras publicadas** como três alunas: ativa, inativa e do curso. A opção `--ensaio` faz também gravações reais e as desfaz no fim. Antes de qualquer gravação, ela confere que a chave, o banco e o projeto são do `talkscapensaio`; se não forem, para sem acessar nada.
 
-   **Bash**
-   ```bash
-   SENHA='senha-de-legado.teste'
-   OTHER_ID='id-de-canario.teste'
+   Os logins, as senhas e os ids vêm de `antigo.logins.json`: você não digita nenhuma senha.
    ```
-   **PowerShell**
-   ```powershell
-   $SENHA = 'senha-de-legado.teste'
-   $OTHER_ID = 'id-de-canario.teste'
+   node scripts/migration/probe-rules.mjs --logins "$W/antigo.logins.json" --como canario.teste --outra legado.teste --ensaio
    ```
    ```
-   node scripts/migration/probe-rules.mjs legado.teste "$SENHA" "$OTHER_ID"
+   node scripts/migration/probe-rules.mjs --logins "$W/antigo.logins.json" --como inativa --outra canario.teste --ensaio
    ```
-   Precisa terminar com "tudo como esperado".
+   ```
+   node scripts/migration/probe-rules.mjs --logins "$W/antigo.logins.json" --como curso --outra canario.teste --ensaio
+   ```
+   Cada um precisa terminar com "tudo como esperado". O que a sonda testa:
+   - **leitura:** os próprios dados; e, sem permissão, a base, as listas, o perfil, a pasta, as tarefas, as marcações, o nível e as dúvidas de outra aluna, as notas privadas, os pagamentos e os papéis;
+   - **aluna inativa:** lê o próprio perfil e os próprios dados, não lê o conteúdo das jornadas e não grava nada;
+   - **enunciados:** a aluna não consegue regravar, alterar, acrescentar nem apagar `hw_`;
+   - **marcações:** `hwd_` aceita verdadeiro/falso e recusa texto, número, objeto e um valor que não seja mapa;
+   - **exclusão e alteração:** a aluna não apaga o próprio perfil nem o feedback; não muda o nível, a ativação nem o papel; não grava na pasta de outra aluna nem no conteúdo.
+
+   O teste `npm run test:probe` comprova que a sonda **detecta** falhas: com as regras quebradas de propósito em 8 pontos diferentes (9 casos), ela acusa FALHOU em cada um.
 3. Rode o app de ensaio no seu computador:
    ```
    npm run preview:ensaio
    ```
    Abra o endereço indicado e teste:
    - como **professora**: a lista de alunas aparece;
-   - como **`canario.teste`**, **`joão.teste`** (digite com o acento) e **`legado.teste`**: todas entram, marcam uma tarefa como feita e desmarcam;
-   - como **`ensaio.curso`**: entra no curso e envia uma dúvida; a professora responde.
+   - como **`canario.teste`**, **`joão.teste`** (digite com o acento), **`josé.nfd`** e **`legado.teste`**: todas entram, marcam uma tarefa como feita e desmarcam;
+   - como a **aluna inativa**: não entra;
+   - como a **aluna do curso**: entra no curso e envia uma dúvida; a professora responde.
+
+   As senhas estão em `antigo.logins.json`.
 
 ## 12. (B11) Reabrir no Hosting do ensaio e testar a manutenção no celular
 1. Gere e publique o app de ensaio:
@@ -271,7 +289,7 @@ O resultado esperado é "Importação completa" (o `to-import.json` regravado fi
    ```
    firebase deploy --only hosting -P ensaio
    ```
-2. No celular, abra `https://talkscapensaio.web.app`, entre com uma aluna de ensaio e **instale o app**.
+2. No celular, abra `https://talkscapensaio.web.app`, entre com uma aluna de ensaio e **instale o app**. O site fica público durante o teste, mas só existem contas fictícias, cujas senhas estão no seu arquivo.
 3. Ative a manutenção:
    ```
    firebase deploy --only "hosting,database" --config firebase.maintenance.json -P ensaio
@@ -296,7 +314,7 @@ O resultado esperado é "Importação completa" (o `to-import.json` regravado fi
       firebase auth:import "$W/out/auth-import.json" --hash-algo=SHA256 --rounds=1 -P ensaio
       ```
    3. Me diga **qual senha funciona agora: a nova ou a antiga.**
-2. **Recuperação R2** (voltar ao estado de antes da janela):
+2. **Recuperação R2** (restaurar o **banco** ao formato antigo; veja o que ela não desfaz em `docs/SECURITY.md` §6):
    ```
    firebase deploy --only "hosting,database" --config firebase.maintenance.json -P ensaio
    ```
@@ -313,15 +331,15 @@ O resultado esperado é "Importação completa" (o `to-import.json` regravado fi
    Precisa responder `IGUAIS`.
 
 ## 14. Limpeza
-Ao excluir um projeto, o Google o mantém por **30 dias** antes de apagar de vez. Por isso, apague os dados **antes** de excluir o projeto.
+O ensaio só teve dados fictícios, mas é bom não deixar nada para trás.
 
 1. Apague o banco do ensaio (confira que a pergunta cita `talkscapensaio`):
    ```
    firebase database:remove / -P ensaio
    ```
 2. *Authentication → Users*: selecione todas as contas e apague.
-3. Console do `talkscapensaio` → *Configurações do projeto* → **Excluir projeto**.
-4. Apague a pasta de trabalho. Confira antes o caminho com `echo $W`: estes comandos apagam tudo o que está nela.
+3. Console do `talkscapensaio` → *Configurações do projeto* → **Excluir projeto** (o Google o mantém por 30 dias antes de apagar de vez).
+4. Apague a pasta do ensaio. Confira antes o caminho com `echo $W`: estes comandos apagam tudo o que está nela.
 
    **Bash**
    ```bash
@@ -331,20 +349,19 @@ Ao excluir um projeto, o Google o mantém por **30 dias** antes de apagar de vez
    ```powershell
    Remove-Item -Recurse -Force -LiteralPath $W
    ```
-5. Esvazie a Lixeira e confira que não sobrou `producao.json` em *Downloads*.
+5. O backup real em `$B` (`backup-ensaio.json` e, se você criou, `verificacao/`) tem dados pessoais e hashes. Apague-o quando não precisar mais dele, ou guarde-o criptografado. Confira também que não sobrou nada em *Downloads*.
 
 ## O que me mandar
-As saídas dos passos 📋, **sem nomes, emails, ids ou senhas**:
-- o resumo e as contagens do relatório (passo 5);
+As saídas dos passos 📋:
+- a saída do `--check-only` (passo 1). Ela não tem nomes; se você quiser, mande também o `perfil.json`, que só tem números;
+- o relatório fictício (passo 5);
 - os canários;
 - `verify-login`;
 - `auth-plan`;
 - `check-db`;
-- a sondagem das regras;
+- as três sondagens das regras;
 - a resposta do teste de reimportação;
 - o tempo total;
 - qualquer coisa que pareceu estranha.
 
-Se uma saída tiver nome ou email de alguém, troque por "aluna 1", "aluna 2"…
-
-**Não mande** os arquivos `.json` (eles têm hashes e dados pessoais) nem as senhas.
+**Nunca mande** o backup real, nada da pasta `$B` nem o `report.md` do passo 1.3 (esses têm dados pessoais).

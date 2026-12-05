@@ -13,7 +13,9 @@ Nada disso era validado pelo Firebase. **`VITE_TEACHER_PASS` não deve ser usada
 ## 2. Como funciona agora
 
 - **Firebase Authentication (email + senha)** para todo mundo. As senhas ficam só no Firebase Auth; não há mais nenhuma senha no banco nem no código.
-- **Papéis no servidor:** `/roles/{uid}` = `"teacher"` ou `"admin"`. Esse nó **só pode ser gravado pelo Console do Firebase**: nenhum app, nem a própria professora, consegue se promover.
+- **Papéis no servidor:** `/roles/{uid}` = `"teacher"` ou `"admin"`.
+  - **Somente identidades administrativas confiáveis do projeto podem alterar os papéis:** quem é Proprietário ou Editor no Google Cloud/Firebase, pelo Console, pelo Firebase CLI ou por uma conta de serviço (Admin SDK). Essas identidades não passam pelas regras do banco; por isso o acesso ao projeto fica restrito (§5, A2) e não existe nenhuma chave de conta de serviço do TalkScape (não crie uma).
+  - **Aplicativos clientes não podem:** as regras negam qualquer gravação em `/roles` vinda do app ou da API pública, inclusive da professora logada. Nenhuma aluna nem a professora consegue se promover pelo app. Coberto pelo teste `roles cannot be written by any client` e pela sonda de regras.
 - **Realtime Database Security Rules** (`database.rules.json`), aplicadas pelos servidores do Google:
 
 | Quem | Pode |
@@ -143,6 +145,19 @@ Os testes offline (`npm run test:migration`) também comprovam, para cada caso e
 >
 > **Bash e PowerShell:** os blocos sem rótulo funcionam iguais nos dois shells, pelas mesmas regras de `docs/ENSAIO.md` ("Bash ou PowerShell"): variáveis `$B` (pasta do backup) e `$TEACHER_UID`, caminhos entre aspas, `node scripts/migration/….mjs` em vez de `npm run … --`, e `--only "hosting,database"` entre aspas. Os comandos de PowerShell **não foram executados**; foram escritos seguindo as regras do shell e precisam ser confirmados no ensaio.
 >
+> **Variáveis dos scripts de login** (`verify-login` e `probe-rules` não têm projeto padrão). Use a chave web pública e a URL do banco **da produção**, que estão em `src/firebase.js`:
+>
+>   **Bash**
+>   ```bash
+>   export FIREBASE_API_KEY=AIzaSyB95bx2d_rf6IRxGP3XM3byz-tTGDJ3xWE
+>   export DATABASE_URL=https://talkscape-by-renata-default-rtdb.firebaseio.com
+>   ```
+>   **PowerShell**
+>   ```powershell
+>   $env:FIREBASE_API_KEY = "AIzaSyB95bx2d_rf6IRxGP3XM3byz-tTGDJ3xWE"
+>   $env:DATABASE_URL = "https://talkscape-by-renata-default-rtdb.firebaseio.com"
+>   ```
+>
 > **Arquivos sensíveis** (backup, exports, `migration-output/`): contêm hashes e dados pessoais.
 > - O `.gitignore` já os ignora.
 > - `prepare.mjs` se recusa a gravar dentro de `dist/`, `public/`, `src/` ou em pasta não ignorada.
@@ -160,12 +175,14 @@ Os testes offline (`npm run test:migration`) também comprovam, para cada caso e
 ### A. Antes (não afeta ninguém)
 1. **Ensaio obrigatório num projeto separado:** o projeto **`talkscapensaio`** (apelido `ensaio` em `.firebaserc`). O roteiro passo a passo, com comandos para Bash e PowerShell, está em `docs/ENSAIO.md`.
    1. O projeto já existe e é gratuito. Crie nele o Realtime Database **em modo bloqueado** e ative o Email/Senha.
-   2. **Montagem da "produção antiga" no ensaio** (ENSAIO, passos 1–3), antes do `prepare`:
-      - exporte a produção pelo Console (somente leitura) e adicione as alunas de ensaio à cópia;
-      - publique no ensaio o **bloqueio** e a página de manutenção;
-      - **só então** carregue a cópia com `firebase database:set / … -P ensaio`, e confira que o banco ficou igual a ela.
+   2. **Nenhum dado real e nenhuma conta real vão para o ensaio** (ENSAIO, passos 1–3):
+      - **No seu computador:** o backup real é verificado com `prepare.mjs --check-only`. O comando só lê o backup, não grava arquivos de migração e mostra só contagens e tipos de problema. Ele também detecta qualquer formato de senha que o app antigo não gravava. O único arquivo gravado é o `perfil.json`, só com números.
+      - **No ensaio:** `synthetic-export.mjs` gera, a partir do perfil, um export **fictício** no formato antigo. Ele tem as mesmas quantidades, todos os formatos de senha do app antigo, tamanhos aproximados e relações válidas entre os registros. O gerador lê só o perfil e recusa qualquer outro arquivo.
+      - O ensaio é montado como a produção estará no dia: primeiro o bloqueio e a página de manutenção, depois a carga do export fictício.
 
-      Assim o ensaio começa exatamente do estado da produção no dia da janela, e os dados copiados nunca ficam acessíveis. Os cuidados com os dados pessoais dessa cópia estão em ENSAIO, passo 3.
+      Por que não uma cópia real: com contas reais no Authentication do ensaio e o Hosting público, as alunas poderiam entrar no ensaio com as credenciais antigas e ver a cópia dos próprios dados. Com dados fictícios, isso não existe.
+
+      O que só as senhas **reais** provam fica para a própria janela, **antes de reabrir**: os canários (B5) e a aluna `canario.teste` (B10).
    3. Rode **todo** o bloco B lá, cronometrando:
       - use `-P ensaio`;
       - o app de ensaio é gerado com `npm run build:ensaio`, que usa a configuração pública de `.env.ensaio`;
@@ -176,11 +193,11 @@ Os testes offline (`npm run test:migration`) também comprovam, para cada caso e
       - um usuário com acento (por exemplo `joão.teste`) é importado e entra digitando o usuário;
       - `firebase database:get`/`database:set`, `auth:export` e `auth:import` funcionam com os arquivos gerados;
       - importar de novo **o mesmo** arquivo, de propósito, **não** muda a senha de uma conta já existente (troque a senha de uma aluna de ensaio antes). Se mudar, fica provado por que o §7 proíbe reimportar;
-      - as regras publicadas se comportam como nos testes (aluna não lê outra aluna; cadastro público fica inativo);
+      - as regras publicadas se comportam como nos testes. A sonda `probe-rules.mjs --ensaio` roda como aluna ativa, inativa e do curso, e testa leitura, gravação, exclusão e validação de tipos (ENSAIO, passo 11). O cadastro público fica inativo;
       - o modo manutenção, publicado de verdade no Hosting, aparece num celular com o app instalado.
-   6. No fim, apague os dados e as contas do ensaio e depois o projeto (ENSAIO, passo 14). O Google mantém um projeto excluído por 30 dias, por isso os dados são apagados antes.
+   6. No fim, apague os dados e as contas do ensaio e depois o projeto (ENSAIO, passo 14).
 2. **Acesso ao projeto:** em *Configurações do projeto → Usuários e permissões*, deixe só você. Quem tem papel de Proprietário ou Editor consegue gravar `/roles` pelo Console. Ative a verificação em duas etapas na sua conta Google.
-3. **Uma aluna-canário real (recomendado):** no app atual, crie pelo painel a aluna `canario.teste` com uma senha que você saiba. Ela será migrada como uma aluna de verdade. Use-a no teste do passo B10 e apague-a depois.
+3. **Uma aluna-canário real (recomendado):** no app atual, crie pelo painel a aluna `canario.teste` com uma senha que você saiba. Ela será migrada como uma aluna de verdade, e é a única conta usada para testar o login e as regras na produção (B10). Apague-a depois.
 
 ### B. Janela de manutenção (cerca de 40 minutos; o app fica indisponível)
 1. **Modo manutenção (trava tudo):**
@@ -257,7 +274,26 @@ Os testes offline (`npm run test:migration`) também comprovam, para cada caso e
    - toda aluna tem conta;
    - não sobrou nenhum canário.
 9. **Regras definitivas:** `firebase deploy --only database -P talkscape-by-renata`. O site continua em manutenção.
-10. **Teste antes de reabrir**, rodando o app novo **no seu computador** contra a produção (`npm run build && npm run preview`). Entre como professora e como `canario.teste`, e marque uma tarefa. Se algo falhar, vá para §6, R2.
+10. **Teste antes de reabrir:**
+    1. Sonde as regras publicadas como `canario.teste`, no **modo seguro** (sem `--ensaio`). Nesse modo, a sonda só lê e regrava o valor que já existe: mesmo uma regra errada não muda nenhum dado. Guarde a senha dela e o id de outra aluna (qualquer `localId` de `migration-output/auth-import.json`) em variáveis:
+
+       **Bash**
+       ```bash
+       SENHA='senha-de-canario.teste'
+       OTHER_ID='id-de-outra-aluna'
+       ```
+       **PowerShell**
+       ```powershell
+       $SENHA = 'senha-de-canario.teste'
+       $OTHER_ID = 'id-de-outra-aluna'
+       ```
+       ```
+       node scripts/migration/probe-rules.mjs canario.teste "$SENHA" "$OTHER_ID"
+       ```
+       Precisa terminar com "tudo como esperado" e mostrar "Projeto: talkscape-by-renata".
+    2. Rode o app novo **no seu computador** contra a produção (`npm run build && npm run preview`). Entre como professora e como `canario.teste`, marque uma tarefa e desmarque.
+
+    Se algo falhar, vá para §6, R2.
 11. **Reabrir:** `firebase deploy --only hosting -P talkscape-by-renata`.
 12. **Limpeza:**
     - apague a aluna `canario.teste` (perfil e conta) e a pasta `migration-output/` (Bash: `rm -rf migration-output`; PowerShell: `Remove-Item -Recurse -Force migration-output`);
@@ -283,7 +319,7 @@ Ficar nesse estado pelo tempo que for preciso, mesmo dias, é preferível a expo
 | Situação | O que fazer | Perda de dados |
 |---|---|---|
 | **R1.** Falha antes do passo B7 (canário, conflitos, relatório) | Os dados ainda estão no formato antigo, intactos e travados. Corrija a causa e recomece do passo B3, ou deixe em manutenção e remarque a janela. Contas já importadas no Authentication não dão acesso a nada sozinhas; o `auth-plan` não as duplica na próxima tentativa. | Nenhuma |
-| **R2.** Falha nos passos B7–B10 (dados errados, teste falhou) | Continue em manutenção (o passo B1 já travou o banco; se você já fez o B9, refaça o B1). Para repetir a importação, rode `firebase database:set /talkscape_v1 …` de novo. Para voltar ao estado de antes da janela: `firebase database:set / "$B/backup-AAAA-MM-DD.json" -P talkscape-by-renata`, que apaga também `/roles`. Depois, R1. | Nenhuma (o app esteve fechado) |
+| **R2.** Falha nos passos B7–B10 (dados errados, teste falhou) | Continue em manutenção (o passo B1 já travou o banco; se você já fez o B9, refaça o B1). Para repetir a importação, rode `firebase database:set /talkscape_v1 …` de novo. Para **restaurar o banco ao formato antigo**: `firebase database:set / "$B/backup-AAAA-MM-DD.json" -P talkscape-by-renata`, que apaga também `/roles`. Depois, R1. **Isso não restaura o sistema inteiro:** as contas continuam no Authentication (sem acesso a nada enquanto o banco estiver travado; o `auth-plan` as reconhece na próxima tentativa), as regras continuam no bloqueio, o Hosting continua na página de manutenção, e o app antigo **não** volta. | Nenhuma (o app esteve fechado) |
 | **R3.** Problema de segurança depois de reabrir | **Imediatamente:** passo B1 (um comando, cerca de 1 minuto). Investigue com o banco travado. Para reabrir: passos B9 e B11. | Nenhuma; só indisponibilidade |
 | **R4.** Defeito no app (não de segurança) depois de reabrir | *Hosting → Release history → Rollback*, **somente para uma versão posterior à migração** (ou para a página de manutenção). Ou publique uma correção. | Nenhuma |
 | **R5.** Dados danificados depois de reabrir | Passo B1. Depois restaure só o caminho afetado a partir do backup mais recente: `firebase database:set "/talkscape_v1/users/ID_DA_ALUNA" trecho.json -P talkscape-by-renata` (troque `ID_DA_ALUNA` pelo id). | O que mudou naquele caminho desde o backup |
@@ -305,6 +341,9 @@ Tudo o que muda a produção é feito por você, com o seu login do Firebase CLI
 - `npm run test:migration`: testes offline dos scripts de migração (conversão de hashes, canários, duplicados, `auth-plan`, `check-db`, pastas proibidas, marcações de tarefas movidas para `hwd_`).
 - `scripts/migration/tools.mjs`: utilitários offline usados no procedimento (`count`, `same`, `partial`), no lugar de comandos `node -e` cujas aspas mudam entre Bash e PowerShell.
 - `npm run test:rules`: testes das regras, das regras de bloqueio e da importação interrompida e retomada, nos emuladores (sobem e descem sozinhos).
+- `npm run test:probe`: a sonda de regras (`probe-rules.mjs`) nos emuladores, como projeto `talkscapensaio` e com dados fictícios. Com as regras corretas, passa para aluna ativa, inativa e do curso. Com as regras quebradas de propósito em 8 pontos (banco aberto, enunciados graváveis, `hwd_` sem tipo, inativa lendo conteúdo, inativa gravando, leitura da pasta de outra aluna, exclusão do próprio perfil, papel gravável), ela **falha** em cada um.
+- `node scripts/migration/prepare.mjs <backup> --check-only [--perfil <arquivo>]`: verificação local de um backup, sem gravar arquivos de migração e sem mostrar dados pessoais.
+- `node scripts/migration/synthetic-export.mjs <saída.json> [--perfil <arquivo>]`: export fictício para o ensaio.
 - `npm run emulators` sobe o Auth e o Database localmente. Em outro terminal:
   - `node tests/emulator/seed.mjs` carrega dados **fictícios**;
   - `VITE_USE_EMULATORS=true npm run dev` roda o app contra os emuladores.
@@ -312,3 +351,30 @@ Tudo o que muda a produção é feito por você, com o seu login do Firebase CLI
 - `tests/emulator/maintenance.e2e.cjs`: confirma que o app instalado passa para a página de manutenção e volta ao normal.
 - Contas de teste: `ana@example.com` / `senhaAna1`, usuário `bia` / `legacyBia`, `teacher@example.com` / `professora1` (veja `tests/emulator/seed.mjs`).
 - Limitação: o emulador de Auth não verifica hashes SHA-256 importados. Por isso a importação real é validada pelos canários, primeiro no projeto de ensaio e depois na produção (passo B5).
+
+## 9. Situação atual da produção (antes da migração)
+
+**Como está:** a versão publicada das regras saiu do repositório antes desta migração (commit `a4c37c0`) e é `".read": true, ".write": true`. O app antigo só funciona com o banco aberto. Nenhuma regra nova foi publicada desde então. Não consegui confirmar isso de fora: o ambiente onde trabalho não tem acesso à rede da produção, e não tentei contornar.
+
+**Como você confirma, sem alterar nada:**
+- Console → *Realtime Database → Regras*: aparece `".read": true` e `".write": true`?
+- Ou abra numa janela anônima `https://talkscape-by-renata-default-rtdb.firebaseio.com/.json?shallow=true`. Esse endereço mostra só os nomes do topo do banco. `{"talkscape_v1":true}` significa leitura aberta; "Permission denied" significa fechada.
+
+**Risco enquanto estiver aberto:** a URL do banco está no JavaScript público do site. Qualquer pessoa consegue:
+- **ler tudo:** nomes, emails, telefones, pagamentos e notas da professora. Também os hashes de senha (SHA-256 sem sal, que se quebram rápido quando a senha é fraca), as senhas antigas em texto puro e o `teacherPass`;
+- **alterar ou apagar tudo** com uma única requisição. No plano gratuito não há backup automático.
+
+Não há como saber se alguém já leu os dados.
+
+**Opções de proteção** (nenhuma foi executada; todas dependem de você):
+
+| Opção | Efeito | Custo |
+|---|---|---|
+| A. Backup agora (`firebase database:get / -o "$B/backup-AAAA-MM-DD.json" -P talkscape-by-renata`, só leitura) | Protege contra perda | Não fecha a exposição |
+| B. Antecipar o passo B1 (manutenção + bloqueio) | Fecha a exposição na hora | O app fica fora do ar até a migração |
+| C. Regra intermediária que impede apagar a raiz | Evita perda total | A leitura continua aberta; precisa ser testada com o app antigo |
+| D. Encurtar o prazo até a janela | Reduz o tempo exposto | — |
+
+**Recomendação:** A já, e B ou D o quanto antes. Depois da migração:
+- troque qualquer senha sua que tenha sido igual ao `teacherPass`;
+- avalie pedir às alunas que troquem a senha, já que os hashes estiveram públicos. Essa decisão é sua.

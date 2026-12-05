@@ -14,3 +14,6 @@ to-import.json
 canary-logins.json
 /*backup*.json
 /*export*.json
+# Rehearsal: profile (numbers only, but derived from the real backup) and fictitious data
+perfil*.json
+/ficticio*.json
