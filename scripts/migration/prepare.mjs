@@ -20,8 +20,9 @@
 //   node scripts/migration/prepare.mjs <export.json> --check-only [--perfil <perfil.json>]
 //
 // Runs every check above but writes NOTHING except, if asked, perfil.json: a
-// profile with numbers only (counts and approximate sizes; see
-// profile-schema.mjs), used to generate fictitious rehearsal data. The output
+// profile with integer counts and approximate sizes, plus the fixed format
+// identifier "talkscape-perfil-v1" (see profile-schema.mjs), used to generate
+// fictitious rehearsal data. It never overwrites an existing file. The output
 // on screen has no names, emails, usernames, ids or passwords: only counts and
 // problem types. The backup is only read.
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs'
@@ -59,6 +60,7 @@ if (checkOnly && perfilPath) {
   const pp = resolve(perfilPath)
   if (published(pp)) { console.error(`Recusado: ${perfilPath} fica dentro de dist/, public/ ou src/.`); process.exit(1) }
   if (pp === resolve(inputPath)) { console.error('Recusado: o perfil não pode sobrescrever o backup.'); process.exit(1) }
+  if (existsSync(pp)) { console.error(`Recusado: ${perfilPath} já existe. O perfil nunca sobrescreve um arquivo: escolha outro nome ou apague-o você mesma.`); process.exit(1) }
 }
 if (!checkOnly && inside(outDir, repo)) {
   if (published(outDir)) {
@@ -231,7 +233,7 @@ for (const [key, val] of entries) {
   placed[parts[0]]++
 }
 
-// ---- --check-only: anonymous summary (+ numbers-only profile), nothing else ----
+// ---- --check-only: anonymous summary (+ counts-only profile), nothing else ----
 const blocked = conflicts.length > 0 || blockers.length > 0
 if (checkOnly) {
   // Sizes per key FAMILY (the app's own prefixes), measured on the backup as it is.
@@ -270,8 +272,9 @@ if (checkOnly) {
       : 'Resultado: a migração real NÃO seria bloqueada por estes dados.',
   ]
   if (perfilPath) {
-    writeFileSync(perfilPath, JSON.stringify(perfil, null, 1) + '\n')
-    lines.push('', `Perfil (só números) gravado em ${perfilPath}.`)
+    try { writeFileSync(perfilPath, JSON.stringify(perfil, null, 1) + '\n', { flag: 'wx' }) } // exclusive: never overwrites
+    catch (e) { console.error(`Recusado: não foi possível criar ${perfilPath} (${e.code === 'EEXIST' ? 'o arquivo já existe' : e.code || e.message}).`); process.exit(1) }
+    lines.push('', `Perfil (contagens numéricas e o identificador de formato "${PROFILE_FORMAT}") gravado em ${perfilPath}.`)
   }
   console.log(lines.join('\n'))
   process.exit(blocked ? 1 : 0)

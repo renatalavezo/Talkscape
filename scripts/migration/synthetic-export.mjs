@@ -4,9 +4,10 @@
 //
 //   node scripts/migration/synthetic-export.mjs <out.json> [--perfil <perfil.json>]
 //
-// Input: at most ONE file, the numbers-only profile written by
-//   prepare.mjs --check-only --perfil (see profile-schema.mjs). It is checked
-//   against a strict schema (fixed names, integers only) before anything is
+// Input: at most ONE file, the profile written by prepare.mjs --check-only
+//   --perfil (integer counts plus the fixed format identifier; see
+//   profile-schema.mjs). It is checked against a strict schema (fixed field
+//   names, integers, that one identifier) before anything is
 //   generated, so a backup or any other file is refused. Without --perfil, a
 //   small default profile is used. The script reads no other file.
 //
@@ -25,7 +26,7 @@
 //    point at existing learners, journeys and task ids exist in the app;
 //  - the profile's counts and approximate sizes (keys per family, items and
 //    bytes per key: median and maximum).
-import { readFileSync, writeFileSync, statSync } from 'node:fs'
+import { readFileSync, writeFileSync, statSync, existsSync, unlinkSync } from 'node:fs'
 import { resolve, relative, dirname, isAbsolute, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createHash, randomBytes } from 'node:crypto'
@@ -43,6 +44,14 @@ if (!outPath || extra.length || (pAt >= 0 && (!perfilPath || perfilPath.startsWi
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const inside = (p, dir) => { const r = relative(dir, p); return r === '' || (!r.startsWith('..') && !isAbsolute(r)) }
 if (['dist', 'public', 'src'].some(d => inside(resolve(outPath), join(repo, d)))) { console.error(`Recusado: ${outPath} fica dentro de dist/, public/ ou src/.`); process.exit(1) }
+// Never overwrite anything: the export and both logins files must not exist yet,
+// and none of them may be the profile being read.
+const stem = outPath.replace(/\.json$/, '')
+const targets = [outPath, `${stem}.logins.json`, `${stem}.todas.logins.json`]
+if (new Set(targets.map(t => resolve(t))).size !== targets.length) { console.error(`Recusado: o destino ${outPath} faria dois arquivos de saída com o mesmo nome. Use um nome terminado em .json.`); process.exit(1) }
+if (perfilPath && targets.some(t => resolve(t) === resolve(perfilPath))) { console.error(`Recusado: um dos arquivos de saída seria o próprio perfil (${perfilPath}).`); process.exit(1) }
+const existing = targets.filter(t => existsSync(t))
+if (existing.length) { console.error(`Recusado: já existe(m) ${existing.join(', ')}. O gerador nunca sobrescreve arquivos: escolha outro nome ou apague-os você mesma.`); process.exit(1) }
 
 // ---- the profile: the ONLY input ----
 const DEFAULT_PROFILE = {
@@ -233,10 +242,20 @@ const orphans = perLearnerKeys.filter(k => !ownerOk(k))
 const badPay = node.payments.filter(p => !allIds.includes(p.sid))
 if (orphans.length || badPay.length) { console.error(`Erro interno: relações inválidas (${orphans.length} chaves sem dona, ${badPay.length} pagamentos sem aluna).`); process.exit(1) }
 
-writeFileSync(outPath, JSON.stringify({ talkscape_v1: node }, null, 1))
-const stem = outPath.replace(/\.json$/, '')
-writeFileSync(`${stem}.logins.json`, JSON.stringify(logins.filter(l => l.role !== 'extra'), null, 1))
-writeFileSync(`${stem}.todas.logins.json`, JSON.stringify(logins, null, 1))
+// Exclusive creation ('wx'): fails instead of overwriting, even if a file appeared
+// after the check above. On failure, remove only what THIS run created.
+const created = []
+try {
+  for (const [file, data] of [
+    [targets[0], { talkscape_v1: node }],
+    [targets[1], logins.filter(l => l.role !== 'extra')],
+    [targets[2], logins],
+  ]) { writeFileSync(file, JSON.stringify(data, null, 1), { flag: 'wx' }); created.push(file) }
+} catch (e) {
+  for (const f of created) unlinkSync(f)
+  console.error(`Recusado: não foi possível criar ${e.path || ''} (${e.code === 'EEXIST' ? 'o arquivo já existe' : e.code || e.message}). Nada foi gravado.`)
+  process.exit(1)
+}
 console.log(`Export FICTÍCIO: ${have('students')} alunas particulares, ${have('courseStudents')} de curso, ${learners.filter(r => r.active === false).length} inativas, ${Object.keys(node).length} chaves, ${hwItems} tarefas (${hwDone} feitas).`)
 console.log(`Perfil usado: ${perfilPath ? perfilPath : 'padrão (sem --perfil)'}`)
 if (notModeled.length) console.log(`Tipos de chave do perfil que o gerador não reproduz (formato não modelado; só a professora os vê): ${notModeled.join(', ')}`)

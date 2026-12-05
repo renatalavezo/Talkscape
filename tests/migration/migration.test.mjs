@@ -357,7 +357,7 @@ test('--check-only on a backup with problems: blocks and lists problem TYPES, ne
   assert.deepEqual(readdirSync(cwd), [])
 })
 
-test('perfil.json: numbers only, under fixed names; nothing that identifies a learner', () => {
+test('perfil.json: integer counts under fixed names plus the fixed format id; nothing that identifies a learner', () => {
   const dir = tmp(), perfil = join(dir, 'perfil.json')
   const r = runIn(dir, 'prepare.mjs', resolve(FIXTURE), '--check-only', '--perfil', perfil)
   assert.equal(r.status, 0, r.stderr)
@@ -414,7 +414,7 @@ test('password formats: every format the old app stored is accepted; ANY other i
 
 const syn = (perfil, dir = tmp()) => { const out = join(dir, 'ficticio.json'); return { dir, out, r: run('synthetic-export.mjs', out, ...(perfil ? ['--perfil', perfil] : [])) } }
 
-test('synthetic export: refuses anything but a numbers-only profile (a backup is never read)', () => {
+test('synthetic export: refuses anything but a valid profile (a backup is never read)', () => {
   const dir = tmp()
   for (const bad of [FIXTURE, withExport(() => {})]) {
     const { out, r } = syn(bad, dir)
@@ -521,7 +521,7 @@ test('no script runs firebase, deploys, imports or writes to a database by itsel
     assert.ok(!/firebase\s+(deploy|database:|auth:)|database:set|auth:import|firebase-admin|firebase-tools/.test(code), `${f} mentions a Firebase operation in code`)
   }
   // Offline scripts make no network request at all.
-  for (const f of ['prepare.mjs', 'synthetic-export.mjs', 'auth-plan.mjs', 'check-db.mjs', 'tools.mjs', 'password-format.mjs', 'profile-schema.mjs'])
+  for (const f of ['prepare.mjs', 'synthetic-export.mjs', 'auth-plan.mjs', 'check-db.mjs', 'tools.mjs', 'password-format.mjs', 'profile-schema.mjs', 'probe-classify.mjs'])
     assert.ok(!/fetch\(|https?\.request|node:https?'|node:net'/.test(readFileSync(join('scripts/migration', f), 'utf8')), f)
   // The two network scripts need the project to be named explicitly: no built-in key or URL.
   for (const f of ['verify-login.mjs', 'probe-rules.mjs']) assert.ok(!/AIza[0-9A-Za-z_-]{20,}|firebaseio\.com\//.test(readFileSync(join('scripts/migration', f), 'utf8')), `${f} has a built-in project`)
@@ -542,4 +542,73 @@ test('probe-rules and verify-login stop before any request when the project is n
   r = probe({ FIREBASE_API_KEY: '', DATABASE_URL: '' }); assert.equal(r.status, 2)
   const v = spawnSync('node', ['scripts/migration/verify-login.mjs', 'a@example.com', 'x'], { encoding: 'utf8', env: env({ FIREBASE_API_KEY: '' }) })
   assert.equal(v.status, 2); assert.match(v.stderr, /Defina FIREBASE_API_KEY/)
+})
+
+// ---- never overwrite: synthetic-export.mjs and prepare.mjs --perfil ----
+import { symlinkSync, lstatSync } from 'node:fs'
+
+test('synthetic export never overwrites: the export, both logins files, or the profile itself', () => {
+  const d = tmp(), out = join(d, 'f.json'), logins = join(d, 'f.logins.json'), todas = join(d, 'f.todas.logins.json')
+  const gen = (...a) => run('synthetic-export.mjs', ...a)
+  for (const existing of [out, logins, todas]) {
+    for (const f of [out, logins, todas]) rmSync(f, { force: true })
+    writeFileSync(existing, 'ANTES')
+    const r = gen(out)
+    assert.equal(r.status, 1, existing); assert.match(r.stderr, /já existe/)
+    assert.equal(readFileSync(existing, 'utf8'), 'ANTES', 'left untouched')
+    for (const f of [out, logins, todas].filter(f => f !== existing)) assert.ok(!existsSync(f), `${f} not created`)
+  }
+  for (const f of [out, logins, todas]) rmSync(f, { force: true })
+  // destination = the profile being read (directly, or through a logins file name)
+  const p = join(d, 'p.json'); runIn(d, 'prepare.mjs', resolve(FIXTURE), '--check-only', '--perfil', p)
+  const perfilBefore = readFileSync(p, 'utf8')
+  let r = gen(p, '--perfil', p); assert.equal(r.status, 1); assert.match(r.stderr, /seria o próprio perfil/)
+  const asLogins = join(d, 'q.logins.json'); writeFileSync(asLogins, perfilBefore)
+  r = gen(join(d, 'q.json'), '--perfil', asLogins); assert.equal(r.status, 1); assert.match(r.stderr, /seria o próprio perfil/)
+  assert.equal(readFileSync(p, 'utf8'), perfilBefore); assert.equal(readFileSync(asLogins, 'utf8'), perfilBefore)
+  assert.ok(!existsSync(join(d, 'q.json')))
+  // a file that appears after the check (here: a dangling symlink, invisible to existsSync):
+  // exclusive creation refuses it, does not follow the link, and removes what this run created
+  const target = join(d, 'alvo-do-link.json')
+  symlinkSync(target, todas)
+  r = gen(out); assert.equal(r.status, 1); assert.match(r.stderr, /o arquivo já existe.*Nada foi gravado/)
+  assert.ok(!existsSync(out) && !existsSync(logins), 'partial output removed')
+  assert.ok(!existsSync(target), 'the link was not followed'); assert.ok(lstatSync(todas).isSymbolicLink())
+  rmSync(todas)
+  // and with free destinations it works
+  assert.equal(gen(out).status, 0); assert.ok([out, logins, todas].every(f => existsSync(f)))
+})
+
+test('prepare --check-only --perfil never overwrites an existing file', () => {
+  const d = tmp(), p = join(d, 'perfil.json')
+  writeFileSync(p, 'ANTES')
+  let r = runIn(d, 'prepare.mjs', resolve(FIXTURE), '--check-only', '--perfil', p)
+  assert.equal(r.status, 1); assert.match(r.stderr, /já existe/); assert.equal(readFileSync(p, 'utf8'), 'ANTES')
+  // a dangling symlink in its place: refused by the exclusive creation, link not followed
+  const link = join(d, 'link.json'), target = join(d, 'alvo.json')
+  symlinkSync(target, link)
+  r = runIn(d, 'prepare.mjs', resolve(FIXTURE), '--check-only', '--perfil', link)
+  assert.equal(r.status, 1); assert.match(r.stderr, /o arquivo já existe/); assert.ok(!existsSync(target))
+  // a new name works, once
+  const q = join(d, 'novo.json')
+  assert.equal(runIn(d, 'prepare.mjs', resolve(FIXTURE), '--check-only', '--perfil', q).status, 0)
+  const first = readFileSync(q, 'utf8')
+  assert.equal(runIn(d, 'prepare.mjs', resolve(FIXTURE), '--check-only', '--perfil', q).status, 1)
+  assert.equal(readFileSync(q, 'utf8'), first)
+})
+
+test('perfil.json has exactly one text value (the format id), and the docs describe it that way', () => {
+  const d = tmp(), p = join(d, 'perfil.json')
+  assert.equal(runIn(d, 'prepare.mjs', resolve(FIXTURE), '--check-only', '--perfil', p).status, 0)
+  const strings = []
+  const walk = v => (v && typeof v === 'object' ? Object.values(v).forEach(walk) : typeof v === 'string' && strings.push(v))
+  walk(JSON.parse(readFileSync(p, 'utf8')))
+  assert.deepEqual(strings, ['talkscape-perfil-v1'])
+  // Wherever the profile is described, it is not called "numbers only".
+  const files = ['docs/ENSAIO.md', 'docs/SECURITY.md', 'README.md', ...readdirSync('scripts/migration').map(f => join('scripts/migration', f))]
+  for (const f of files) {
+    const text = readFileSync(f, 'utf8')
+    assert.ok(!/s[óo] (tem |com )?n[úu]meros|apenas n[úu]meros|somente n[úu]meros|numbers[- ]only/i.test(text), `${f} still says the profile is numbers only`)
+  }
+  for (const f of ['docs/ENSAIO.md', 'docs/SECURITY.md']) assert.match(readFileSync(f, 'utf8'), /talkscape-perfil-v1/, f)
 })

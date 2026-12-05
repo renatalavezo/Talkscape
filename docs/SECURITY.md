@@ -176,7 +176,7 @@ Os testes offline (`npm run test:migration`) também comprovam, para cada caso e
 1. **Ensaio obrigatório num projeto separado:** o projeto **`talkscapensaio`** (apelido `ensaio` em `.firebaserc`). O roteiro passo a passo, com comandos para Bash e PowerShell, está em `docs/ENSAIO.md`.
    1. O projeto já existe e é gratuito. Crie nele o Realtime Database **em modo bloqueado** e ative o Email/Senha.
    2. **Nenhum dado real e nenhuma conta real vão para o ensaio** (ENSAIO, passos 1–3):
-      - **No seu computador:** o backup real é verificado com `prepare.mjs --check-only`. O comando só lê o backup, não grava arquivos de migração e mostra só contagens e tipos de problema. Ele também detecta qualquer formato de senha que o app antigo não gravava. O único arquivo gravado é o `perfil.json`, só com números.
+      - **No seu computador:** o backup real é verificado com `prepare.mjs --check-only`. O comando só lê o backup, não grava arquivos de migração e mostra só contagens e tipos de problema. Ele também detecta qualquer formato de senha que o app antigo não gravava. O único arquivo gravado é o `perfil.json`, com contagens numéricas e um identificador textual fixo de formato (`"formato": "talkscape-perfil-v1"`); ele nunca sobrescreve um arquivo existente.
       - **No ensaio:** `synthetic-export.mjs` gera, a partir do perfil, um export **fictício** no formato antigo. Ele tem as mesmas quantidades, todos os formatos de senha do app antigo, tamanhos aproximados e relações válidas entre os registros. O gerador lê só o perfil e recusa qualquer outro arquivo.
       - O ensaio é montado como a produção estará no dia: primeiro o bloqueio e a página de manutenção, depois a carga do export fictício.
 

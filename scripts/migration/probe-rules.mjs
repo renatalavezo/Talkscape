@@ -29,6 +29,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { loginIdToEmail } from '../../src/auth/loginId.js'
+import { classifyResponse } from './probe-classify.mjs'
 
 const REHEARSAL_PROJECT = 'talkscapensaio'
 const argv = process.argv.slice(2)
@@ -90,38 +91,57 @@ console.log(`Projeto: ${claims.aud} · banco: ${dbHost}${ensaio ? ' · modo --en
 const me = s.localId
 const [base, query = ''] = DBURL.split('?')
 const url = path => `${base.replace(/\/$/, '')}/${path}.json?${query ? query + '&' : ''}auth=${s.idToken}`
-const get = async path => { const r = await fetch(url(path)); return { status: r.status, body: r.ok ? await r.json() : null } }
-const put = async (path, value) => (await fetch(url(path), { method: 'PUT', body: JSON.stringify(value) })).status
+const request = async (method, path, value) => {
+  let status = 0, text = ''
+  try {
+    const r = await fetch(url(path), { method, ...(value === undefined ? {} : { body: JSON.stringify(value) }) })
+    status = r.status; text = await r.text()
+  } catch (e) { text = e.cause?.code || e.message }
+  let parsed; try { parsed = JSON.parse(text) } catch { parsed = undefined }
+  const error = status === 200 ? '' : (parsed && typeof parsed === 'object' && 'error' in parsed ? parsed.error : text)
+  return { status, ...classifyResponse(status, error), body: status === 200 ? parsed ?? null : null }
+}
+const get = path => request('GET', path)
+const put = (path, value) => request('PUT', path, value)
 
-let failed = 0
-const expect = (what, status, allowed) => {
-  const ok = allowed ? status === 200 : status !== 200
+let failed = 0, errors = 0
+const expect = (what, res, allowed) => {
+  const want = allowed ? 'permitido' : 'negado'
+  const ok = res.kind === want
   if (!ok) failed++
-  console.log(`${ok ? 'OK     ' : 'FALHOU '} ${what} → HTTP ${status} (esperado: ${allowed ? 'permitido' : 'negado'})`)
+  if (res.kind === 'erro') errors++
+  const got = res.kind === 'erro' ? `ERRO: ${res.why}` : res.kind
+  console.log(`${ok ? 'OK     ' : 'FALHOU '} ${what} → HTTP ${res.status} ${got} (esperado: ${want})`)
 }
 const missing = what => { failed++; console.log(`FALHOU  ${what} → não deu para testar (a aluna não tem esse dado; use as alunas de ensaio do gerador)`) }
 // --ensaio: try a real change; if it went through (a broken rule), put the old value back.
 const tryChange = async (what, path, value, allowed) => {
-  const before = (await get(path)).body
-  const st = await put(path, value)
-  expect(what, st, allowed)
-  if (st === 200) await put(path, before ?? null)
+  const before = await get(path)
+  // Without a clear answer about the current value we could not put it back: don't write.
+  if (before.kind === 'erro') { failed++; errors++; console.log(`FALHOU  ${what} → não testado: a leitura do valor atual deu ERRO (${before.why})`); return }
+  const res = await put(path, value)
+  expect(what, res, allowed)
+  if (res.kind === 'permitido') await put(path, before.body ?? null)
 }
 
 const R = 'talkscape_v1'
 // ---- who am I ----
-const inStudents = (await get(`${R}/students/${me}`))
-const list = inStudents.status === 200 && inStudents.body ? 'students' : 'courseStudents'
-const self = (await get(`${R}/${list}/${me}`)).body
+const inStudents = await get(`${R}/students/${me}`)
+if (inStudents.kind === 'erro') { console.error(`Não consegui ler o perfil desta aluna: ${inStudents.why}. Nada foi testado.`); process.exit(1) }
+const list = inStudents.kind === 'permitido' && inStudents.body ? 'students' : 'courseStudents'
+const selfRes = await get(`${R}/${list}/${me}`)
+if (selfRes.kind === 'erro') { console.error(`Não consegui ler o perfil desta aluna: ${selfRes.why}. Nada foi testado.`); process.exit(1) }
+const self = selfRes.body
 if (!self) { console.error('Não encontrei o perfil desta aluna (students/ nem courseStudents/).'); process.exit(1) }
 const active = list === 'students' ? self.active !== false : self.active === true
 const profile = !active ? 'inativa' : list === 'courseStudents' ? 'curso' : 'ativa'
 console.log(`Perfil da aluna: ${profile}\n`)
 
 // ---- reads ----
-expect('ler o próprio perfil', (await get(`${R}/${list}/${me}`)).status, true)
-expect('ler os próprios dados (users/eu)', (await get(`${R}/users/${me}`)).status, true)
-expect('ler o conteúdo das jornadas (content/)', (await get(`${R}/content`)).status, active)
+expect('ler o próprio perfil', selfRes, true)
+const mineRes = await get(`${R}/users/${me}`)
+expect('ler os próprios dados (users/eu)', mineRes, true)
+expect('ler o conteúdo das jornadas (content/)', await get(`${R}/content`), active)
 for (const [what, path] of [
   ['ler a base inteira', R], ['ler a raiz', ''], ['listar todas as alunas', `${R}/students`], ['listar alunas do curso', `${R}/courseStudents`],
   ['ler o perfil de outra aluna', `${R}/students/${other}`], ['ler o perfil de outra aluna (curso)', `${R}/courseStudents/${other}`],
@@ -130,10 +150,17 @@ for (const [what, path] of [
   ['ler o nível de outra aluna (lv_)', `${R}/users/${other}/lv_${other}`], ['ler as dúvidas de outra aluna (cq_)', `${R}/users/${other}/cq_${other}`],
   ['ler notas privadas sobre mim', `${R}/private/${me}`], ['ler notas privadas de outra aluna', `${R}/private/${other}`],
   ['ler pagamentos', `${R}/payments`], ['ler cadastros pendentes', `${R}/cadastros_pendentes`], ['listar papéis', 'roles'],
-]) expect(what, (await get(path)).status, false)
+]) expect(what, await get(path), false)
 
 // ---- writes that send back the current value (safe anywhere) ----
-const mine = (await get(`${R}/users/${me}`)).body || {}
+// The writes below send back the values just read. If her own data could not be
+// read, stop here: resending "nothing" could erase data if a rule were wrong.
+if (mineRes.kind !== 'permitido') {
+  console.log(`\nGravações NÃO testadas: não deu para ler os próprios dados (${mineRes.kind === 'erro' ? mineRes.why : mineRes.kind}).`)
+  console.log(`\n${failed} verificação(ões) FALHARAM${errors ? ` (${errors} com ERRO, que não provam nada)` : ''}. NÃO siga adiante.`)
+  process.exit(1)
+}
+const mine = mineRes.body || {}
 const hwKey = `${R}/users/${me}/hw_${me}`, hwdKey = `${R}/users/${me}/hwd_${me}`
 expect('regravar o próprio nível (lv)', await put(`${R}/users/${me}/lv_${me}`, mine[`lv_${me}`] ?? null), false)
 expect('regravar a própria jornada (jrn)', await put(`${R}/users/${me}/jrn_${me}`, mine[`jrn_${me}`] ?? null), false)
@@ -144,7 +171,9 @@ const firstHw = hw && Object.entries(hw).find(([, v]) => v && typeof v === 'obje
 if (firstHw) expect('regravar o texto de um enunciado (hw_/…/en)', await put(`${hwKey}/${firstHw[0]}/en`, firstHw[1].en ?? null), false)
 else if (list === 'students') missing('regravar o texto de um enunciado (hw_/…/en)')
 expect('regravar a própria ativação', await put(`${R}/${list}/${me}/active`, self.active ?? null), false)
-expect('regravar o próprio papel', await put(`roles/${me}`, (await get(`roles/${me}`)).body ?? null), false)
+const roleRes = await get(`roles/${me}`)
+if (roleRes.kind === 'permitido') expect('regravar o próprio papel', await put(`roles/${me}`, roleRes.body ?? null), false)
+else expect('ler o próprio papel (para regravá-lo)', roleRes, true)
 // own progress: allowed only while active (inactive learners write nothing)
 const progressKey = list === 'students' ? `hwd_${me}` : `cjsd_${me}`
 expect(`regravar o próprio progresso (${progressKey.split('_')[0]})`, await put(`${R}/users/${me}/${progressKey}`, mine[progressKey] ?? null), active)
@@ -186,5 +215,7 @@ if (ensaio) {
   await tryChange('gravar conteúdo das jornadas', `${R}/content/zz_sonda_${me}`, { x: true }, false)
 }
 
-console.log(failed ? `\n${failed} verificação(ões) FALHARAM: as regras publicadas não estão como deveriam. NÃO siga adiante.` : '\nRegras publicadas: tudo como esperado.')
+console.log(failed
+  ? `\n${failed} verificação(ões) FALHARAM${errors ? ` (${errors} com ERRO: rede, autenticação, configuração, caminho ou servidor — não provam nada sobre as regras)` : ''}: NÃO siga adiante.`
+  : '\nRegras publicadas: tudo como esperado.')
 process.exit(failed ? 1 : 0)

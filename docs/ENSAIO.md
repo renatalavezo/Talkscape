@@ -3,7 +3,7 @@
 Este roteiro executa a migração inteira num projeto Firebase **separado**: `talkscapensaio`, apelido `ensaio` em `.firebaserc`.
 
 **O ensaio não usa nenhum dado real nem nenhuma credencial real de aluna.** Ele tem duas partes:
-- **Parte local, no seu computador (passo 1):** o backup real da produção é verificado com `prepare.mjs --check-only`. Esse comando só **lê** o backup. Ele não grava nenhum arquivo de migração e mostra só contagens e tipos de problema, sem nomes. O único arquivo que ele pode gravar é o `perfil.json`, que contém **apenas números** (quantas alunas, quantas senhas de cada formato, tamanhos aproximados).
+- **Parte local, no seu computador (passo 1):** o backup real da produção é verificado com `prepare.mjs --check-only`. Esse comando só **lê** o backup. Ele não grava nenhum arquivo de migração e mostra só contagens e tipos de problema, sem nomes. O único arquivo que ele pode gravar é o `perfil.json`, que contém **contagens numéricas e um identificador textual fixo de formato (`"formato": "talkscape-perfil-v1"`)**: quantas alunas, quantas senhas de cada formato, tamanhos aproximados. Nenhum texto vindo dos dados.
 - **Parte no Firebase de ensaio (passos 2 em diante):** o projeto recebe um export **fictício**, gerado a partir do `perfil.json`. Os nomes são inventados, os emails são `@example.com` (que não entregam nada a ninguém) e as senhas são criadas pelo gerador.
   - Como nenhuma conta real existe no ensaio, ninguém consegue entrar nele com as credenciais antigas, mesmo com o Hosting público.
   - As senhas fictícias são gravadas exatamente como o app antigo gravava, uma de cada formato que ele usava. Assim, o ensaio prova a conversão dos hashes sem precisar das senhas reais.
@@ -82,7 +82,8 @@ Quando os dois shells precisam de comandos diferentes, eles aparecem lado a lado
    ```
    - O backup só é **lido**. Nenhum arquivo de migração é gravado: nem `auth-import.json`, nem `talkscape_v1.json`, nem `report.md`.
    - A saída na tela tem só contagens e tipos de problema, sem nenhum nome, email, usuário, id ou senha. Mande-me essa saída inteira.
-   - O perfil é o **único** arquivo gravado, e só tem números (quantas alunas, quantas senhas de cada formato, quantas chaves e de que tamanho aproximado). Você pode abrir e conferir.
+   - O perfil é o **único** arquivo gravado. Ele contém contagens numéricas e um identificador textual fixo de formato (`"formato": "talkscape-perfil-v1"`): quantas alunas, quantas senhas de cada formato, quantas chaves e de que tamanho aproximado. Os nomes dos campos são fixos, definidos no código; nenhum texto vem dos dados. Você pode abrir e conferir.
+   - O comando **nunca sobrescreve** um arquivo: se `perfil.json` já existir, ele recusa. Escolha outro nome ou apague o antigo.
    - **Formatos de senha:** o comando reconhece exatamente os formatos que o app antigo gravava (hash SHA-256 em hexadecimal, texto puro, senha trocada em `pwd_`, sem senha). Qualquer outro formato aparece como "formato desconhecido" e **bloqueia** a migração.
 3. Se a saída disser **BLOQUEADO**, a migração real pararia com esses dados. Para ver **quem** tem cada problema, rode o `prepare` normal **no seu computador**, com saída na pasta do backup, e leia o `report.md` lá:
    ```
@@ -97,7 +98,8 @@ O backup real termina aqui. **Ele não vai para a pasta `$W` nem para o Firebase
 node scripts/migration/synthetic-export.mjs "$W/antigo.json" --perfil "$W/perfil.json"
 ```
 O gerador lê **só** o `perfil.json`.
-- Ele valida o perfil contra um esquema fixo (nomes predefinidos e números inteiros) e recusa qualquer outro arquivo, inclusive um backup.
+- Ele valida o perfil contra um esquema fixo (nomes de campo predefinidos, números inteiros e o identificador de formato `talkscape-perfil-v1`) e recusa qualquer outro arquivo, inclusive um backup.
+- Ele **nunca sobrescreve** arquivos: se `antigo.json`, `antigo.logins.json` ou `antigo.todas.logins.json` já existir, ou se um deles for o próprio perfil, ele recusa e não grava nada.
 - Ele grava, todos fictícios:
   - `antigo.json`: o export no formato do app antigo;
   - `antigo.logins.json`: logins e senhas das alunas de ensaio;
@@ -261,7 +263,11 @@ O resultado esperado é "Importação completa" (o `to-import.json` regravado fi
    ```
    node scripts/migration/probe-rules.mjs --logins "$W/antigo.logins.json" --como curso --outra canario.teste --ensaio
    ```
-   Cada um precisa terminar com "tudo como esperado". O que a sonda testa:
+   Cada um precisa terminar com "tudo como esperado".
+
+   **Como a sonda decide:** só duas respostas contam. "Permitido" é HTTP 200. "Negado" é HTTP 401 com `Permission denied`, que é o que o banco responde quando uma regra recusa. Qualquer outra resposta aparece como **ERRO**, com o tipo (rede, autenticação, configuração, caminho ou dado inválido, limite de requisições, servidor), e a verificação **falha**, mesmo quando o esperado era "negado". Se ela não conseguir ler os próprios dados da aluna, não tenta nenhuma gravação.
+
+   O que a sonda testa:
    - **leitura:** os próprios dados; e, sem permissão, a base, as listas, o perfil, a pasta, as tarefas, as marcações, o nível e as dúvidas de outra aluna, as notas privadas, os pagamentos e os papéis;
    - **aluna inativa:** lê o próprio perfil e os próprios dados, não lê o conteúdo das jornadas e não grava nada;
    - **enunciados:** a aluna não consegue regravar, alterar, acrescentar nem apagar `hw_`;
@@ -353,7 +359,7 @@ O ensaio só teve dados fictícios, mas é bom não deixar nada para trás.
 
 ## O que me mandar
 As saídas dos passos 📋:
-- a saída do `--check-only` (passo 1). Ela não tem nomes; se você quiser, mande também o `perfil.json`, que só tem números;
+- a saída do `--check-only` (passo 1). Ela não tem nomes; se você quiser, mande também o `perfil.json`, que só tem contagens numéricas e o identificador de formato;
 - o relatório fictício (passo 5);
 - os canários;
 - `verify-login`;

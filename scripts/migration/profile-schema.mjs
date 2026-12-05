@@ -1,6 +1,8 @@
 // The rehearsal PROFILE (perfil.json): the only thing that leaves the real
-// backup. Numbers only, under a fixed set of names; no ids, names, emails,
-// phones, passwords, keys, dates or text from the data. Pure JS, offline.
+// backup. Integer counts under a fixed set of field names, plus ONE fixed text
+// value: the format identifier "formato": "talkscape-perfil-v1". No ids, names,
+// emails, phones, passwords, keys, dates or any other text from the data.
+// Pure JS, offline.
 //
 // prepare.mjs --check-only --perfil <file> writes it; synthetic-export.mjs
 // reads it. Both call validateProfile(), which rejects anything that is not
