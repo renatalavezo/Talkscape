@@ -24,6 +24,8 @@ Anote o resultado de cada passo. Os passos marcados com 📋 produzem uma saída
 
 ## Bash ou PowerShell
 
+**Requisito:** Node 22 ou mais recente. Confira com `node --version`. Os testes (`npm run test:migration`) também conferem isso.
+
 Os comandos funcionam nos dois shells:
 - **Bash:** macOS, Linux, Git Bash ou WSL no Windows.
 - **Windows PowerShell 5.1 ou PowerShell 7.**

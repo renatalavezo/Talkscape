@@ -3,6 +3,12 @@
 **Your language. Your world. Your journey.**
 TalkScape by Renata, a language-learning platform built on language as social practice. It runs as a website and as an installable Progressive Web App.
 
+## Requirements
+- **Node 22 or newer** (declared in `package.json` → `engines`; check with `node --version`). Tested on Node 22.23.5.
+  - Node 18 and 20 are end-of-life (April 2025 and April 2026) and are not supported.
+  - On Windows, `npm run test:migration` relies on Node itself expanding `tests/migration/*.test.mjs` (the Windows command prompt does not), which Node 20 cannot do.
+- `npm run test:migration` needs no special rights on any system. The only exception is `tests/migration/optional-links.test.mjs`, which adds checks with symbolic links: on Windows without Developer Mode or admin rights it is reported as **skipped**, with the reason. Every other test must pass.
+
 ## Development
 ```bash
 npm ci

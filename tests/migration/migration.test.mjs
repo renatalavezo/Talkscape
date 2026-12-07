@@ -16,6 +16,19 @@ const tmp = () => mkdtempSync(join(tmpdir(), 'ts-mig-test-'))
 const run = (script, ...args) => spawnSync('node', [`scripts/migration/${script}`, ...args], { encoding: 'utf8' })
 const prepare = (input = FIXTURE, out = tmp()) => ({ out, r: run('prepare.mjs', input, out) })
 const read = (dir, f) => JSON.parse(readFileSync(join(dir, f), 'utf8'))
+
+// Folders whose content is published or shipped: public/ (Vite copies it into dist/),
+// dist/ (what `firebase deploy` publishes) and src/ (bundled). A file a test leaves there
+// may not even show in `git status` (perfil*.json is in .gitignore), so tests that try
+// to write there use names that cannot already exist, remove what they could have
+// created in a finally block, and compare a listing of these folders before and after.
+const PUBLISHED = ['public', 'dist', 'src']
+const listFiles = dir => !existsSync(dir) ? [] : readdirSync(dir, { withFileTypes: true })
+  .flatMap(e => e.isDirectory() ? listFiles(join(dir, e.name)) : [join(dir, e.name)]).sort()
+const publishedSnapshot = () => PUBLISHED.flatMap(listFiles)
+const PUBLISHED_AT_START = publishedSnapshot()
+const uniqueName = what => `ts-mig-test-${what}-${process.pid}-${Date.now()}`
+const PUBLISHED_REFUSAL = /fica dentro de dist\/, public\/ ou src\//
 // What Firebase does at sign-in with --hash-algo=SHA256 --rounds=1: SHA-256 of the typed password.
 const firebaseAccepts = (user, typed) => createHash('sha256').update(typed.trim(), 'utf8').digest('base64') === user.passwordHash
 const withExport = mutate => {
@@ -375,8 +388,20 @@ test('perfil.json: integer counts under fixed names plus the fixed format id; no
   for (const name of raw.match(/"[^"]*"\s*:/g).map(m => m.slice(1, m.lastIndexOf('"')))) assert.ok(allowedNames.has(name), `unexpected name ${name}`)
   // the profile refuses to overwrite the backup and to go into published folders
   assert.equal(runIn(dir, 'prepare.mjs', resolve(FIXTURE), '--check-only', '--perfil', resolve(FIXTURE)).status, 1)
-  assert.equal(run('prepare.mjs', FIXTURE, '--check-only', '--perfil', 'public/perfil.json').status, 1)
-  assert.ok(!existsSync('public/perfil.json'))
+  // ...refused for the reason "published folder", and NOTHING is left there, even if the
+  // refusal ever breaks: the finally block removes only what this test could have created.
+  assert.ok(!existsSync('public/perfil.json'), 'public/perfil.json already exists (left by an earlier run?): delete it and run again')
+  const before = publishedSnapshot()
+  const attempts = ['public/perfil.json', ...PUBLISHED.map(d => join(d, `${uniqueName('perfil')}.json`)),
+    resolve('public', `${uniqueName('perfil-abs')}.json`), join('scripts', '..', 'public', `${uniqueName('perfil-rel')}.json`)]
+  try {
+    for (const target of attempts) {
+      const r = run('prepare.mjs', FIXTURE, '--check-only', '--perfil', target)
+      assert.equal(r.status, 1, target); assert.match(r.stderr, PUBLISHED_REFUSAL, target)
+      assert.ok(!existsSync(target), `${target} must not be created`)
+    }
+  } finally { for (const target of attempts) rmSync(target, { force: true }) }
+  assert.deepEqual(publishedSnapshot(), before, 'nothing left in public/, dist/ or src/')
 })
 
 test('password formats: every format the old app stored is accepted; ANY other is detected and blocks', () => {
@@ -621,10 +646,12 @@ test('the race simulation is real: without it the same scripts write normally, a
   for (const f of readdirSync('scripts/migration')) assert.ok(!readFileSync(join('scripts/migration', f), 'utf8').includes('simulate-race'), f)
   // Cross-platform guard: no migration test creates symbolic links (EPERM on Windows
   // without Developer Mode or admin rights). The pattern is split so this line does not match itself.
-  const link = new RegExp('sym' + 'link', 'i')
+  // The ONE exception is optional-links.test.mjs: extra coverage that runs only where the
+  // system lets an ordinary user create links, and is not needed for the coverage above.
+  const link = new RegExp('sym' + 'link', 'i'), OPTIONAL = 'optional-links.test.mjs'
   const testFiles = ['tests/migration', 'tests/migration/helpers'].flatMap(dir => readdirSync(dir).filter(f => /\.(c|m)?js$/.test(f)).map(f => join(dir, f)))
-  assert.ok(testFiles.some(f => f.endsWith('simulate-race.cjs')) && testFiles.some(f => f.endsWith('migration.test.mjs')))
-  for (const f of testFiles) assert.ok(!link.test(readFileSync(f, 'utf8')), `${f} must not use symbolic links`)
+  assert.ok(testFiles.some(f => f.endsWith('simulate-race.cjs')) && testFiles.some(f => f.endsWith('migration.test.mjs')) && testFiles.some(f => f.endsWith(OPTIONAL)))
+  for (const f of testFiles.filter(f => !f.endsWith(OPTIONAL))) assert.ok(!link.test(readFileSync(f, 'utf8')), `${f} must not use symbolic links`)
 })
 
 test('every write of the generator, and the profile write, use exclusive creation (flag "wx")', () => {
@@ -638,6 +665,23 @@ test('every write of the generator, and the profile write, use exclusive creatio
   const prep = readFileSync('scripts/migration/prepare.mjs', 'utf8')
   const perfilWrites = prep.split('\n').filter(l => /writeFileSync\(perfilPath/.test(l))
   assert.equal(perfilWrites.length, 1); assert.match(perfilWrites[0], /\{ flag: 'wx' \}/)
+})
+
+test('synthetic export refuses destinations in public/, dist/ and src/, and leaves nothing there', () => {
+  const before = publishedSnapshot()
+  const outs = [...PUBLISHED.map(d => join(d, `${uniqueName('ficticio')}.json`)), join('public', 'icons', `${uniqueName('ficticio-sub')}.json`),
+    resolve('public', `${uniqueName('ficticio-abs')}.json`), join('scripts', '..', 'public', `${uniqueName('ficticio-rel')}.json`)]
+  const all = outs.flatMap(o => { const stem = o.replace(/\.json$/, ''); return [o, `${stem}.logins.json`, `${stem}.todas.logins.json`] })
+  try {
+    for (const out of outs) {
+      const r = run('synthetic-export.mjs', out)
+      assert.equal(r.status, 1, out); assert.match(r.stderr, PUBLISHED_REFUSAL, out)
+    }
+    for (const f of all) assert.ok(!existsSync(f), `${f} must not be created`)
+  } finally { for (const f of all) rmSync(f, { force: true }) }
+  assert.deepEqual(publishedSnapshot(), before, 'nothing left in public/, dist/ or src/')
+  // control: outside those folders the same generator writes normally
+  const d = tmp(); assert.equal(runIn(d, 'synthetic-export.mjs', join(d, 'ficticio.json')).status, 0)
 })
 
 test('perfil.json has exactly one text value (the format id), and the docs describe it that way', () => {
@@ -654,4 +698,20 @@ test('perfil.json has exactly one text value (the format id), and the docs descr
     assert.ok(!/s[óo] (tem |com )?n[úu]meros|apenas n[úu]meros|somente n[úu]meros|numbers[- ]only/i.test(text), `${f} still says the profile is numbers only`)
   }
   for (const f of ['docs/ENSAIO.md', 'docs/SECURITY.md']) assert.match(readFileSync(f, 'utf8'), /talkscape-perfil-v1/, f)
+})
+
+test('the minimum Node version is declared in package.json, stated in the docs, and met by this Node', () => {
+  const pkg = JSON.parse(readFileSync('package.json', 'utf8'))
+  const m = /^>=(\d+)(?:\.(\d+))?(?:\.(\d+))?$/.exec(pkg.engines?.node || '')
+  assert.ok(m, 'package.json must declare engines.node as ">=X[.Y[.Z]]"')
+  const min = [m[1], m[2] || 0, m[3] || 0].map(Number), cur = process.versions.node.split('.').map(Number)
+  const i = [0, 1, 2].find(k => cur[k] !== min[k])
+  assert.ok(i === undefined || cur[i] > min[i], `this Node is ${process.versions.node}; the project requires ${pkg.engines.node} (see README, "Requirements")`)
+  for (const f of ['README.md', 'docs/SECURITY.md', 'docs/ENSAIO.md']) assert.ok(readFileSync(f, 'utf8').includes(`Node ${m[1]}`), `${f} must state the minimum (Node ${m[1]})`)
+  assert.ok(!/Node 18\+/.test(readFileSync('docs/SECURITY.md', 'utf8')), 'docs/SECURITY.md still says Node 18+')
+})
+
+// Keep this test LAST: it compares with the listing taken before any test ran.
+test('no test left any file in public/, dist/ or src/', () => {
+  assert.deepEqual(publishedSnapshot(), PUBLISHED_AT_START)
 })

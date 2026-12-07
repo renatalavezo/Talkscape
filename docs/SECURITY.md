@@ -141,7 +141,7 @@ Os testes offline (`npm run test:migration`) também comprovam, para cada caso e
 
 ## 5. Passo a passo da virada para produção
 
-> Ferramentas: Node 18+ e Firebase CLI (`npm i -g firebase-tools`, depois `firebase login`). Todos os comandos rodam na pasta do projeto e usam `-P talkscape-by-renata` (`-P` é a abreviação de `--project`).
+> Ferramentas: Node 22 ou mais recente (veja "Requirements" no README) e Firebase CLI (`npm i -g firebase-tools`, depois `firebase login`). Todos os comandos rodam na pasta do projeto e usam `-P talkscape-by-renata` (`-P` é a abreviação de `--project`).
 >
 > **Bash e PowerShell:** os blocos sem rótulo funcionam iguais nos dois shells, pelas mesmas regras de `docs/ENSAIO.md` ("Bash ou PowerShell"): variáveis `$B` (pasta do backup) e `$TEACHER_UID`, caminhos entre aspas, `node scripts/migration/….mjs` em vez de `npm run … --`, e `--only "hosting,database"` entre aspas. Os comandos de PowerShell **não foram executados**; foram escritos seguindo as regras do shell e precisam ser confirmados no ensaio.
 >
