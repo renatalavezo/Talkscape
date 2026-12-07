@@ -545,7 +545,16 @@ test('probe-rules and verify-login stop before any request when the project is n
 })
 
 // ---- never overwrite: synthetic-export.mjs and prepare.mjs --perfil ----
-import { symlinkSync, lstatSync } from 'node:fs'
+// The race "a file appears after the script checked that it does not exist"
+// is simulated by tests/migration/helpers/simulate-race.mjs (a test-only
+// preload, no symbolic links, no special privileges), so it runs the same on
+// Linux, macOS and Windows.
+import { pathToFileURL } from 'node:url'
+const RACE_HOOK = pathToFileURL(resolve('tests/migration/helpers/simulate-race.mjs')).href
+const FOREIGN = 'ARQUIVO DE OUTRO PROCESSO — não pode ser sobrescrito nem apagado'
+const runWithRace = (raceFile, cwd, script, ...args) => spawnSync('node', ['--import', RACE_HOOK, join(ROOT, 'scripts/migration', script), ...args], {
+  encoding: 'utf8', cwd, env: { ...process.env, RACE_FILE: raceFile, RACE_CONTENT: FOREIGN },
+})
 
 test('synthetic export never overwrites: the export, both logins files, or the profile itself', () => {
   const d = tmp(), out = join(d, 'f.json'), logins = join(d, 'f.logins.json'), todas = join(d, 'f.todas.logins.json')
@@ -567,14 +576,19 @@ test('synthetic export never overwrites: the export, both logins files, or the p
   r = gen(join(d, 'q.json'), '--perfil', asLogins); assert.equal(r.status, 1); assert.match(r.stderr, /seria o próprio perfil/)
   assert.equal(readFileSync(p, 'utf8'), perfilBefore); assert.equal(readFileSync(asLogins, 'utf8'), perfilBefore)
   assert.ok(!existsSync(join(d, 'q.json')))
-  // a file that appears after the check (here: a dangling symlink, invisible to existsSync):
-  // exclusive creation refuses it, does not follow the link, and removes what this run created
-  const target = join(d, 'alvo-do-link.json')
-  symlinkSync(target, todas)
-  r = gen(out); assert.equal(r.status, 1); assert.match(r.stderr, /o arquivo já existe.*Nada foi gravado/)
-  assert.ok(!existsSync(out) && !existsSync(logins), 'partial output removed')
-  assert.ok(!existsSync(target), 'the link was not followed'); assert.ok(lstatSync(todas).isSymbolicLink())
-  rmSync(todas)
+  // A file that appears AFTER the existence check, just before the writes (another
+  // process): for each of the three outputs, exclusive creation refuses it, the
+  // other process's file is neither overwritten nor deleted, and whatever this
+  // run had already created is removed.
+  const all = [out, logins, todas]
+  for (const raced of all) {
+    for (const f of all) rmSync(f, { force: true })
+    r = runWithRace(raced, d, 'synthetic-export.mjs', out)
+    assert.equal(r.status, 1, `${raced}: ${r.stderr}`); assert.match(r.stderr, /o arquivo já existe.*Nada foi gravado/)
+    assert.equal(readFileSync(raced, 'utf8'), FOREIGN, `${raced}: the other process's file is intact`)
+    for (const f of all.filter(f => f !== raced)) assert.ok(!existsSync(f), `${raced}: ${f} was not left behind`)
+  }
+  for (const f of all) rmSync(f, { force: true })
   // and with free destinations it works
   assert.equal(gen(out).status, 0); assert.ok([out, logins, todas].every(f => existsSync(f)))
 })
@@ -584,17 +598,41 @@ test('prepare --check-only --perfil never overwrites an existing file', () => {
   writeFileSync(p, 'ANTES')
   let r = runIn(d, 'prepare.mjs', resolve(FIXTURE), '--check-only', '--perfil', p)
   assert.equal(r.status, 1); assert.match(r.stderr, /já existe/); assert.equal(readFileSync(p, 'utf8'), 'ANTES')
-  // a dangling symlink in its place: refused by the exclusive creation, link not followed
-  const link = join(d, 'link.json'), target = join(d, 'alvo.json')
-  symlinkSync(target, link)
-  r = runIn(d, 'prepare.mjs', resolve(FIXTURE), '--check-only', '--perfil', link)
-  assert.equal(r.status, 1); assert.match(r.stderr, /o arquivo já existe/); assert.ok(!existsSync(target))
+  // a profile file that appears AFTER the existence check (another process):
+  // refused by the exclusive creation, the other file is left exactly as it was
+  const raced = join(d, 'perfil-corrida.json')
+  r = runWithRace(raced, d, 'prepare.mjs', resolve(FIXTURE), '--check-only', '--perfil', raced)
+  assert.equal(r.status, 1, r.stderr); assert.match(r.stderr, /o arquivo já existe/)
+  assert.equal(readFileSync(raced, 'utf8'), FOREIGN)
+  assert.ok(!/Perfil .* gravado/.test(r.stdout), 'does not claim to have written it')
   // a new name works, once
   const q = join(d, 'novo.json')
   assert.equal(runIn(d, 'prepare.mjs', resolve(FIXTURE), '--check-only', '--perfil', q).status, 0)
   const first = readFileSync(q, 'utf8')
   assert.equal(runIn(d, 'prepare.mjs', resolve(FIXTURE), '--check-only', '--perfil', q).status, 1)
   assert.equal(readFileSync(q, 'utf8'), first)
+})
+
+test('the race simulation is real: without it the same scripts write normally, and the hook is test-only', () => {
+  // Control: the hook changes nothing when RACE_FILE is not set, so the refusals above come from the scripts.
+  const d = tmp()
+  const ok = spawnSync('node', ['--import', RACE_HOOK, join(ROOT, 'scripts/migration/synthetic-export.mjs'), join(d, 'f.json')], { encoding: 'utf8', cwd: d, env: { ...process.env, RACE_FILE: '' } })
+  assert.equal(ok.status, 0, ok.stderr); assert.ok(existsSync(join(d, 'f.todas.logins.json')))
+  // No script loads the hook.
+  for (const f of readdirSync('scripts/migration')) assert.ok(!readFileSync(join('scripts/migration', f), 'utf8').includes('simulate-race'), f)
+})
+
+test('every write of the generator, and the profile write, use exclusive creation (flag "wx")', () => {
+  // Exclusive creation is what refuses a destination that already exists at the moment of
+  // writing (O_CREAT|O_EXCL: also an existing link, which is never followed). The race tests
+  // above prove it works at run time; this pins it in the code.
+  const gen = readFileSync('scripts/migration/synthetic-export.mjs', 'utf8')
+  const genWrites = gen.split('\n').filter(l => /writeFileSync\(/.test(l) && !/^\s*\/\//.test(l) && !/^import /.test(l))
+  assert.ok(genWrites.length >= 1)
+  for (const l of genWrites) assert.match(l, /\{ flag: 'wx' \}/, l.trim())
+  const prep = readFileSync('scripts/migration/prepare.mjs', 'utf8')
+  const perfilWrites = prep.split('\n').filter(l => /writeFileSync\(perfilPath/.test(l))
+  assert.equal(perfilWrites.length, 1); assert.match(perfilWrites[0], /\{ flag: 'wx' \}/)
 })
 
 test('perfil.json has exactly one text value (the format id), and the docs describe it that way', () => {
