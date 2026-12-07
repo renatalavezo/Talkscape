@@ -546,13 +546,12 @@ test('probe-rules and verify-login stop before any request when the project is n
 
 // ---- never overwrite: synthetic-export.mjs and prepare.mjs --perfil ----
 // The race "a file appears after the script checked that it does not exist"
-// is simulated by tests/migration/helpers/simulate-race.mjs (a test-only
+// is simulated by tests/migration/helpers/simulate-race.cjs (a test-only
 // preload, no symbolic links, no special privileges), so it runs the same on
 // Linux, macOS and Windows.
-import { pathToFileURL } from 'node:url'
-const RACE_HOOK = pathToFileURL(resolve('tests/migration/helpers/simulate-race.mjs')).href
+const RACE_HOOK = resolve('tests/migration/helpers/simulate-race.cjs')
 const FOREIGN = 'ARQUIVO DE OUTRO PROCESSO — não pode ser sobrescrito nem apagado'
-const runWithRace = (raceFile, cwd, script, ...args) => spawnSync('node', ['--import', RACE_HOOK, join(ROOT, 'scripts/migration', script), ...args], {
+const runWithRace = (raceFile, cwd, script, ...args) => spawnSync('node', ['--require', RACE_HOOK, join(ROOT, 'scripts/migration', script), ...args], {
   encoding: 'utf8', cwd, env: { ...process.env, RACE_FILE: raceFile, RACE_CONTENT: FOREIGN },
 })
 
@@ -616,10 +615,16 @@ test('prepare --check-only --perfil never overwrites an existing file', () => {
 test('the race simulation is real: without it the same scripts write normally, and the hook is test-only', () => {
   // Control: the hook changes nothing when RACE_FILE is not set, so the refusals above come from the scripts.
   const d = tmp()
-  const ok = spawnSync('node', ['--import', RACE_HOOK, join(ROOT, 'scripts/migration/synthetic-export.mjs'), join(d, 'f.json')], { encoding: 'utf8', cwd: d, env: { ...process.env, RACE_FILE: '' } })
+  const ok = spawnSync('node', ['--require', RACE_HOOK, join(ROOT, 'scripts/migration/synthetic-export.mjs'), join(d, 'f.json')], { encoding: 'utf8', cwd: d, env: { ...process.env, RACE_FILE: '' } })
   assert.equal(ok.status, 0, ok.stderr); assert.ok(existsSync(join(d, 'f.todas.logins.json')))
   // No script loads the hook.
   for (const f of readdirSync('scripts/migration')) assert.ok(!readFileSync(join('scripts/migration', f), 'utf8').includes('simulate-race'), f)
+  // Cross-platform guard: no migration test creates symbolic links (EPERM on Windows
+  // without Developer Mode or admin rights). The pattern is split so this line does not match itself.
+  const link = new RegExp('sym' + 'link', 'i')
+  const testFiles = ['tests/migration', 'tests/migration/helpers'].flatMap(dir => readdirSync(dir).filter(f => /\.(c|m)?js$/.test(f)).map(f => join(dir, f)))
+  assert.ok(testFiles.some(f => f.endsWith('simulate-race.cjs')) && testFiles.some(f => f.endsWith('migration.test.mjs')))
+  for (const f of testFiles) assert.ok(!link.test(readFileSync(f, 'utf8')), `${f} must not use symbolic links`)
 })
 
 test('every write of the generator, and the profile write, use exclusive creation (flag "wx")', () => {
