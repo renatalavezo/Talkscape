@@ -1,0 +1,10 @@
+rules_version = '2';
+// TalkScape does not use Cloud Storage yet. Deny everything until a feature
+// (e.g. teacher-uploaded materials) defines its own, narrower rules.
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

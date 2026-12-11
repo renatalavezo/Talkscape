@@ -4,7 +4,7 @@ import { D, serifD, sansD } from '../constants/dashColors'
 import { CEFR_META } from '../constants/cefr'
 import { PLAN } from '../constants/plan'
 import { STUDY_HABITS, HW_HABITS } from '../constants/habits'
-import { todayStr, weekDays, hashPassword } from '../utils'
+import { todayStr, weekDays } from '../utils'
 import { useIsMobile } from '../hooks/useIsMobile'
 import Logo from './Logo'
 import Avatar from './Avatar'
@@ -34,7 +34,7 @@ const CAT_COLOR = {
 }
 const STREAK_DOT = [D.honey, D.orange, D.terra, D.clay, D.moss, D.sage, D.sky]
 
-export default function StudentApp({ t, lang, setLang, sid, students, db, upDb, isPreview, onBack }) {
+export default function StudentApp({ t, lang, setLang, sid, students, db, upDb, isPreview, onBack, onChangePassword }) {
   const isMobile = useIsMobile()
   const [tab, setTab]           = useState('dashboard')
   const [jSelWeek, setJSelWeek] = useState(1)
@@ -56,7 +56,11 @@ export default function StudentApp({ t, lang, setLang, sid, students, db, upDb, 
   const checked   = sd.checked || {}
   const scores    = sd.scores  || {}
   const fb        = db[`fb_${sid}`]  || ''
+  // Homework statements are the teacher's (hw_, read-only for the learner);
+  // what the learner ticks lives separately in hwd_ = { [homeworkId]: true }.
   const hw        = db[`hw_${sid}`]  || []
+  const hwDone    = db[`hwd_${sid}`] || {}
+  const isHwDone  = h => hwDone[h.id] === true
   const mats      = db[`mat_${sid}`] || []
   const infoGen   = db[`ig_${sid}`]  || ''
   const infoNotes = db[`in_${sid}`]  || ''
@@ -76,7 +80,7 @@ export default function StudentApp({ t, lang, setLang, sid, students, db, upDb, 
   const pct      = total2 ? Math.round(done2 / total2 * 100) : 0
   const avgScore = Object.values(scores).length ? Math.round(Object.values(scores).reduce((a, b) => a + b, 0) / Object.values(scores).length) : null
 
-  const toggleHW = id => upDb({ [`hw_${sid}`]: hw.map(h => h.id === id ? { ...h, done: !h.done } : h) })
+  const toggleHW = id => upDb({ [`hwd_${sid}`]: { ...hwDone, [id]: hwDone[id] !== true } })
 
   const habK   = `hab_${sid}`
   const habDb  = db[habK] || {}
@@ -569,9 +573,9 @@ export default function StudentApp({ t, lang, setLang, sid, students, db, upDb, 
               </div>
             )}
 
-            {hw.filter(h => !h.done).length > 0 && (
+            {hw.filter(h => !isHwDone(h)).length > 0 && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                {hw.filter(h => !h.done).map(h => {
+                {hw.filter(h => !isHwDone(h)).map(h => {
                   const cm = CAT[h.cat] || CAT.grammar
                   const [cStrong, cSoft] = catColor(h.cat)
                   return (
@@ -598,11 +602,11 @@ export default function StudentApp({ t, lang, setLang, sid, students, db, upDb, 
               </div>
             )}
 
-            {hw.filter(h => h.done).length > 0 && (
+            {hw.filter(isHwDone).length > 0 && (
               <div style={{ marginTop: 24 }}>
                 <p style={{ ...kicker, marginBottom: 10, display: 'flex', alignItems: 'center', gap: 6 }}><Icon name="check" size={12} color={D.muted} />{pt ? 'Concluídas' : 'Completed'}</p>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  {hw.filter(h => h.done).map(h => (
+                  {hw.filter(isHwDone).map(h => (
                     <div key={h.id} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '12px 16px', background: D.surfaceWarm, borderRadius: 13, border: `1px solid ${D.line}`, cursor: 'pointer', opacity: 0.7 }} onClick={() => toggleHW(h.id)}>
                       <div style={checkBox(true, D.moss)}><Icon name="check" size={14} color="#fff" /></div>
                       <p style={{ fontSize: 13.5, fontWeight: 600, color: D.muted, textDecoration: 'line-through', margin: 0 }}>{h.en}</p>
@@ -758,8 +762,9 @@ export default function StudentApp({ t, lang, setLang, sid, students, db, upDb, 
                   </p>}
                   <button style={{ background: 'transparent', border: `1px solid ${D.line}`, color: D.ink, fontFamily: 'inherit', fontWeight: 600, fontSize: 14, padding: '11px 18px', borderRadius: 11, cursor: 'pointer' }} onClick={async () => {
                     if (newPwd.trim().length < 6) { setPwdMsg(pt ? 'Mínimo 6 caracteres.' : 'Minimum 6 characters.'); return }
-                    const hashed = await hashPassword(newPwd.trim())
-                    upDb({ [`pwd_${sid}`]: hashed })
+                    if (!onChangePassword) { setPwdMsg(pt ? 'Indisponível na pré-visualização.' : 'Not available in preview.'); return }
+                    const errMsg = await onChangePassword(newPwd.trim())
+                    if (errMsg) { setPwdMsg(errMsg); return }
                     setNewPwd(''); setPwdMsg('ok')
                   }}>{pt ? 'Atualizar senha' : 'Update password'}</button>
                 </div>

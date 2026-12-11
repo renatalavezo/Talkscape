@@ -20,3 +20,27 @@ body {
 @keyframes spin { to { transform: rotate(360deg); } }
 
 .fu { animation: fadeUp 0.3s ease both; }
+
+/* ---- App shell (PWA) ---- */
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+}
+body { overscroll-behavior-y: none; }
+
+/* Visible keyboard focus everywhere (mouse clicks are unaffected). */
+:focus-visible {
+  outline: 2.5px solid #E27B1B;
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

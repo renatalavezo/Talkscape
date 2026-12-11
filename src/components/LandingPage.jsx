@@ -2,11 +2,11 @@ import { useState } from 'react'
 import { useIsMobile } from '../hooks/useIsMobile'
 import Logo from './Logo'
 import Icon from './Icon'
-import { dbLoad, dbSave } from '../firebase'
-import { hashPassword } from '../utils'
+import { createLearnerAccount, authErrorMessage } from '../auth/accounts'
 import { AVATARS } from '../constants/avatars'
 import { JOURNEYS } from '../constants/journeys'
 import heroStudentImg from '../assets/hero-student.jpg'
+import renataImg from '../assets/renata.jpg'
 
 // ---- local palette for the new landing-page design (scoped to this file only) ----
 const C = {
@@ -260,23 +260,21 @@ export default function LandingPage({ onStudent, onCourse, onTeacher }) {
     if (senha.trim().length < 6) { setErr('A senha deve ter pelo menos 6 caracteres.'); return }
     setLoading(true); setErr('')
     try {
-      const fresh = await dbLoad()
-      const em = email.trim().toLowerCase()
-      const hashed = await hashPassword(senha.trim())
+      // Firebase Auth account + INACTIVE profile (server rules forbid anything
+      // else), so registering never grants access by itself.
       const avatar = AVATARS[Math.floor(Math.random() * AVATARS.length)]
-      const id = `${tipo === 'particular' ? 'st' : 'cs'}_${Date.now()}_${Math.random().toString(36).slice(2,6)}`
+      const createdAt = new Date().toISOString().slice(0, 10)
       if (tipo === 'particular') {
-        const students = Array.isArray(fresh.students) ? fresh.students : Object.values(fresh.students || {})
-        const username = nome.trim().toLowerCase().replace(/\s+/g, '.').replace(/[^a-z0-9.]/g, '') + '_' + id.slice(-4)
-        await dbSave({ ...fresh, students: [...students, { id, name: nome.trim(), username, email: em, phone: phone.trim(), password: hashed, avatar, active: false, createdAt: new Date().toISOString().slice(0,10) }] })
+        const username = nome.trim().toLowerCase().replace(/\s+/g, '.').replace(/[^a-z0-9.]/g, '') + '_' + Math.random().toString(36).slice(2, 6)
+        await createLearnerAccount({ email, password: senha, list: 'students', selfProfile: { name: nome.trim(), username, phone: phone.trim(), avatar, createdAt } })
       } else {
-        const cursos = Array.isArray(fresh.courseStudents) ? fresh.courseStudents : Object.values(fresh.courseStudents || {})
-        await dbSave({ ...fresh, courseStudents: [...cursos, { id, name: nome.trim(), email: em, password: hashed, active: false, avatar, createdAt: new Date().toISOString().slice(0,10) }] })
+        await createLearnerAccount({ email, password: senha, list: 'courseStudents', selfProfile: { name: nome.trim(), avatar, createdAt } })
       }
+      setLoading(false)
       setShowModal(false)
       setDone(true)
     } catch(e) {
-      setErr('Erro ao salvar. Tente novamente.'); setLoading(false)
+      setErr(authErrorMessage(e, 'pt')); setLoading(false)
     }
   }
 
@@ -601,7 +599,7 @@ export default function LandingPage({ onStudent, onCourse, onTeacher }) {
       <div id="renata" style={{ background: C.creamAlt }}>
         <div style={{ maxWidth: 1180, margin: '0 auto', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px,1fr))', gap: 56, alignItems: 'center', padding: isMobile ? '52px 20px' : '80px 40px' }}>
           <div style={{ aspectRatio: '4/5', borderRadius: 24, overflow: 'hidden', border: `1px solid ${C.border3}`, background: `repeating-linear-gradient(48deg,${C.aboutStripeA},${C.aboutStripeA} 14px,${C.aboutStripeB} 14px,${C.aboutStripeB} 28px)` }}>
-            <img src="https://i.imgur.com/VJhFQyr.jpeg" alt="Renata" style={{ width: '100%', height: '100%', objectFit: 'cover', objectPosition: 'center top' }} />
+            <img src={renataImg} alt="Renata" loading="lazy" width={720} height={960} style={{ width: '100%', height: '100%', objectFit: 'cover', objectPosition: 'center top' }} />
           </div>
           <div>
             <SectionEyebrow>SOBRE A PROFESSORA</SectionEyebrow>

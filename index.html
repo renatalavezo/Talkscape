@@ -4,15 +4,44 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>TalkScape — by Renata</title>
+    <meta name="description" content="TalkScape by Renata — Your language. Your world. Your journey. Aprender inglês como prática social, com jornadas personalizadas." />
+    <meta name="theme-color" content="#2D4A1D" />
+    <meta name="color-scheme" content="light" />
+
+    <!-- Icons -->
+    <link rel="icon" href="/icons/icon.svg" type="image/svg+xml" />
+    <link rel="icon" href="/icons/favicon-32.png" sizes="32x32" type="image/png" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+
+    <!-- iOS / iPadOS home-screen app -->
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="TalkScape" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
       href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;600;700;800;900&family=Inter:wght@400;500;600;700&family=Dancing+Script:wght@700&family=Hanken+Grotesk:wght@400;500;600;700;800&family=Newsreader:ital,wght@0,400;0,500;0,600;1,400;1,500&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
       rel="stylesheet"
     />
+    <style>
+      /* Boot splash: painted before JS runs, replaced when React mounts. */
+      .ts-boot { min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; background: #F9F1E9; }
+      .ts-boot img { width: 88px; height: 88px; border-radius: 22px; box-shadow: 0 10px 30px rgba(42,27,18,.12); animation: ts-breathe 1.8s ease-in-out infinite; }
+      .ts-boot p { font: 500 14px/1.4 system-ui, sans-serif; color: #8C7460; letter-spacing: .3px; }
+      @keyframes ts-breathe { 50% { transform: scale(.96); opacity: .85; } }
+      @media (prefers-reduced-motion: reduce) { .ts-boot img { animation: none; } }
+    </style>
   </head>
   <body>
-    <div id="root"></div>
+    <noscript>O TalkScape precisa de JavaScript ativado. / TalkScape requires JavaScript.</noscript>
+    <div id="root">
+      <div class="ts-boot" role="status" aria-live="polite">
+        <img src="/icons/pwa-192.png" alt="" />
+        <p>TalkScape</p>
+      </div>
+    </div>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>

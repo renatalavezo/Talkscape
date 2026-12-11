@@ -2,3 +2,18 @@ node_modules
 dist
 .env
 .env.local
+migration-output
+*-debug.log
+# Migration and backups: password hashes and learners' personal data. Never commit.
+/backups/
+/export*.json
+/backup*.json
+/after*.json
+auth-export*.json
+to-import.json
+canary-logins.json
+/*backup*.json
+/*export*.json
+# Rehearsal: profile (numbers only, but derived from the real backup) and fictitious data
+perfil*.json
+/ficticio*.json
