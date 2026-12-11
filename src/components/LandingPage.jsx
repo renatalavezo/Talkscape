@@ -6,6 +6,7 @@ import { createLearnerAccount, authErrorMessage } from '../auth/accounts'
 import { AVATARS } from '../constants/avatars'
 import { JOURNEYS } from '../constants/journeys'
 import heroStudentImg from '../assets/hero-student.jpg'
+import renataImg from '../assets/renata.jpg'
 
 // ---- local palette for the new landing-page design (scoped to this file only) ----
 const C = {
@@ -598,7 +599,7 @@ export default function LandingPage({ onStudent, onCourse, onTeacher }) {
       <div id="renata" style={{ background: C.creamAlt }}>
         <div style={{ maxWidth: 1180, margin: '0 auto', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px,1fr))', gap: 56, alignItems: 'center', padding: isMobile ? '52px 20px' : '80px 40px' }}>
           <div style={{ aspectRatio: '4/5', borderRadius: 24, overflow: 'hidden', border: `1px solid ${C.border3}`, background: `repeating-linear-gradient(48deg,${C.aboutStripeA},${C.aboutStripeA} 14px,${C.aboutStripeB} 14px,${C.aboutStripeB} 28px)` }}>
-            <img src="https://i.imgur.com/VJhFQyr.jpeg" alt="Renata" style={{ width: '100%', height: '100%', objectFit: 'cover', objectPosition: 'center top' }} />
+            <img src={renataImg} alt="Renata" loading="lazy" width={720} height={960} style={{ width: '100%', height: '100%', objectFit: 'cover', objectPosition: 'center top' }} />
           </div>
           <div>
             <SectionEyebrow>SOBRE A PROFESSORA</SectionEyebrow>

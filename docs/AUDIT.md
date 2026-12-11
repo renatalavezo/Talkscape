@@ -66,7 +66,7 @@ The original plan had this as Phase 4; it was brought forward.
 - ~~**Learners never see teacher-edited content.**~~ Fixed: learners now receive `content/` (edited activities and journey weeks). `studentDbSlice()` drops the global keys `acts_*` and `jBase_*`, so edited activities and journey-base overrides only appear in the teacher's preview, not for logged-in learners. (Not changed yet: the fix should ship with the Phase 3 data-layer work so it can be tested together.)
 - `cjrn_<id>` is written when a course student is created but never read (`CourseApp` uses `student.jid`/`jids`). It is harmless.
 - `dbSave()` swallows errors, so the landing sign-up can show "Cadastro recebido!" even when the save failed.
-- Renata's photo on the landing page is hot-linked from `i.imgur.com`. It does not work offline, and it fails wherever imgur is blocked. It should be moved into `src/assets`.
+- ~~Renata's photo on the landing page is hot-linked from `i.imgur.com`. It does not work offline, and it fails wherever imgur is blocked.~~ Fixed: it is bundled as `src/assets/renata.jpg` (720×960, no metadata) and precached by the service worker.
 - Responsiveness: each screen handles its own layout with `useIsMobile()`. The learner area uses a top tab bar that scrolls sideways on mobile; there is no bottom navigation yet.
 - Bundle: one 1.5 MB JS file before Phase 2 (activities alone are 650 KB).
 

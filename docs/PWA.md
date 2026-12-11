@@ -25,7 +25,7 @@
 - The public landing page works fully offline once it has been visited.
 - An open learner session keeps working offline. Checkmarks are queued by Firebase and sync when the connection returns, as long as the app stays open, and the offline pill says so.
 - Signing in needs a connection. The loading screen says this and offers a way back home instead of spinning forever.
-- Not offline yet: Renata's photo (hot-linked from imgur, see AUDIT §4) and external resources (YouTube, British Council).
+- Not offline yet: external resources (YouTube, British Council). Renata's photo is now bundled (`src/assets/renata.jpg`) and precached, so it shows offline too.
 
 ## Install behaviour
 - Chrome/Edge/Android: a discreet card appears on the learner home screens, or after 25 s on the landing page. It never appears over login forms or in the teacher area. Dismissing it hides it for 30 days.
@@ -37,6 +37,8 @@ Playwright with Chromium, against `vite preview` of the production build, with a
 manifest fields and icons · service worker activates · precache contains no Firebase URLs · the landing page opens no database connection and loads no learner chunks · offline reload and offline deep link render · offline login shows its message and the way back works · full update cycle (offline-ready → new build → toast → Atualizar → new worker active) · install card timing, native prompt call, dismissal memory, iOS instructions · dev server still renders.
 
 ## Manual checks still needed on real devices
-1. After deploying (`npm run build && firebase deploy --only hosting`), run Chrome DevTools → Lighthouse → PWA, and Application → Manifest.
+These checks are part of the rehearsal, on the separate project `talkscapensaio` with fictitious data, before the production cutover: `docs/ENSAIO.md`, step 12.3.
+
+1. After deploying, open Chrome DevTools → Application → Manifest and check that there are no errors, including under *Installability*. (Recent Chrome versions no longer have a PWA category in Lighthouse.)
 2. Install on an Android phone and on an iPhone (Safari → Share → Add to Home Screen), and check the icon, the splash and the status-bar colour.
 3. Turn on airplane mode in the installed app and reopen it.

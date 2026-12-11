@@ -289,7 +289,7 @@ O resultado esperado é "Importação completa" (o `to-import.json` regravado fi
 
    As senhas estão em `antigo.logins.json`.
 
-## 12. (B11) Reabrir no Hosting do ensaio e testar a manutenção no celular
+## 12. (B11) Reabrir no Hosting do ensaio, testar o app instalado e a manutenção no celular 📋
 1. Gere e publique o app de ensaio:
    ```
    npm run build:ensaio
@@ -298,12 +298,22 @@ O resultado esperado é "Importação completa" (o `to-import.json` regravado fi
    firebase deploy --only hosting -P ensaio
    ```
 2. No celular, abra `https://talkscapensaio.web.app`, entre com uma aluna de ensaio e **instale o app**. O site fica público durante o teste, mas só existem contas fictícias, cujas senhas estão no seu arquivo.
-3. Ative a manutenção:
+   - **Android (Chrome):** use o convite "Instalar" do app ou o menu ⋮ → *Instalar app*.
+   - **iPhone (Safari):** *Compartilhar* → *Adicionar à Tela de Início*.
+3. **Teste o app instalado.** É o mesmo app que a produção vai receber, então o que der errado aqui daria errado lá. Anote, para o Android e para o iPhone:
+   1. O ícone na tela inicial é o do TalkScape e o nome aparece como "TalkScape".
+   2. Ao abrir pelo ícone, ele ocupa a tela toda, sem a barra de endereço do navegador, com a tela de abertura e a barra de status nas cores do TalkScape.
+   3. Feche o app, ative o **modo avião** e abra de novo pelo ícone:
+      - a página inicial abre, inclusive a foto da Renata (role até "Sobre a professora");
+      - ao tentar entrar, aparece o aviso de que não há conexão, e não um erro em branco.
+   4. Desative o modo avião. O app volta a carregar os dados da aluna sem precisar reinstalar.
+   5. No computador, no Chrome, abra `https://talkscapensaio.web.app` → F12 → aba *Application* → *Manifest*: não deve haver erros nem avisos em vermelho, inclusive na parte de instalação (*Installability*).
+4. Ative a manutenção:
    ```
    firebase deploy --only "hosting,database" --config firebase.maintenance.json -P ensaio
    ```
    Abra o app instalado. Ele deve mostrar "Estamos em manutenção"; pode ser preciso fechar e abrir uma vez.
-4. Volte ao normal:
+5. Volte ao normal:
    ```
    firebase deploy --only database -P ensaio
    ```
@@ -368,6 +378,7 @@ As saídas dos passos 📋:
 - `auth-plan`;
 - `check-db`;
 - as três sondagens das regras;
+- o resultado dos testes do app instalado (passo 12.3), para Android e iPhone: o que funcionou e o que não funcionou, com uma captura de tela se algo parecer errado;
 - a resposta do teste de reimportação;
 - o tempo total;
 - qualquer coisa que pareceu estranha.
